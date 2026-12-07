@@ -1,0 +1,7 @@
+node_modules
+dkst
+.git
+.env
+.env.*
+coverage
+*.log
