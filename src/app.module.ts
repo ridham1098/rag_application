@@ -5,6 +5,9 @@ import { createObserveModule } from '@nestjs/observe';
 import { AppController } from './app.controller';
 import { AppService } from './app.service';
 import { DocumentsModule } from './documents/documents.module';
+import { EmbeddingModule } from './embedding/embedding.module';
+import { GenerationModule } from './generation/generation.module';
+import { RetrievalModule } from './retrieval/retrieval.module';
 import {
   Chunk,
   Conversation,
@@ -45,6 +48,9 @@ export const { ObserveModule, ObserveInstrument } = createObserveModule();
       serviceId: 'rag-backend',
     }),
     DocumentsModule,
+    EmbeddingModule,
+    GenerationModule,
+    RetrievalModule,
   ],
   controllers: [AppController],
   providers: [AppService],

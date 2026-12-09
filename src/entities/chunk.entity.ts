@@ -1,3 +1,4 @@
+
 import {
   Column,
   Entity,
@@ -32,7 +33,7 @@ export class Chunk {
   @Column({ type: 'text' })
   content: string;
 
-  @Column({ type: 'vector', length: 1536, nullable: true })
+  @Column({ type: 'vector', length: 1024, nullable: true })
   embedding: string | number[] | null;
 
   @Column({ name: 'embedding_model', type: 'text' })

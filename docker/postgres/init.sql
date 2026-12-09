@@ -17,7 +17,7 @@ CREATE TABLE IF NOT EXISTS chunks (
   chunk_index int NOT NULL,
   page_number int NULL,
   content text NOT NULL,
-  embedding vector(1536) NULL,
+  embedding vector(1024) NULL,
   embedding_model text NOT NULL,
   metadata jsonb NOT NULL DEFAULT '{}'::jsonb
 );

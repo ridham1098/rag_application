@@ -1,0 +1,270 @@
+
+import {
+  BadRequestException,
+  InternalServerErrorException,
+  NotFoundException,
+} from '@nestjs/common';
+import { Test, TestingModule } from '@nestjs/testing';
+import { getRepositoryToken } from '@nestjs/typeorm';
+import {
+  EMBEDDING_DIMENSIONS,
+  EmbeddingService,
+} from '../embedding/embedding.service';
+import { Chunk, Document, DocumentStatus } from '../entities';
+import { DEFAULT_TOP_K, RetrievalService } from './retrieval.service';
+
+const DOC_ID = '11111111-1111-4111-8111-111111111111';
+const CHUNK_ID_1 = '33333333-3333-4333-8333-333333333333';
+const CHUNK_ID_2 = '44444444-4444-4444-8444-444444444444';
+
+function makeVector(seed = 1, length = EMBEDDING_DIMENSIONS): number[] {
+  return Array.from({ length }, (_, idx) =>
+    Number(((seed + idx) * 0.0001).toFixed(6)),
+  );
+}
+
+describe('RetrievalService', () => {
+  let service: RetrievalService;
+
+  let chunkRepository: {
+    query: jest.Mock;
+  };
+
+  let documentRepository: {
+    findOne: jest.Mock;
+  };
+
+  let embeddingService: {
+    embedText: jest.Mock;
+  };
+
+  beforeEach(async () => {
+    chunkRepository = {
+      query: jest.fn().mockResolvedValue([]),
+    };
+
+    documentRepository = {
+      findOne: jest.fn().mockResolvedValue(
+        Object.assign(new Document(), {
+          id: DOC_ID,
+          filename: 'manual.pdf',
+          status: DocumentStatus.COMPLETED,
+        }),
+      ),
+    };
+
+    embeddingService = {
+      embedText: jest.fn().mockResolvedValue(makeVector(1)),
+    };
+
+    const module: TestingModule = await Test.createTestingModule({
+      providers: [
+        RetrievalService,
+        {
+          provide: getRepositoryToken(Chunk),
+          useValue: chunkRepository,
+        },
+        {
+          provide: getRepositoryToken(Document),
+          useValue: documentRepository,
+        },
+        {
+          provide: EmbeddingService,
+          useValue: embeddingService,
+        },
+      ],
+    }).compile();
+
+    service = module.get<RetrievalService>(RetrievalService);
+  });
+
+  describe('input validation', () => {
+    it('throws BadRequestException when query is empty or missing', async () => {
+      await expect(service.retrieve({ query: '   ' })).rejects.toThrow(
+        BadRequestException,
+      );
+
+      await expect(service.retrieve({ query: '' })).rejects.toThrow(
+        BadRequestException,
+      );
+
+      expect(embeddingService.embedText).not.toHaveBeenCalled();
+    });
+
+    it('throws BadRequestException for invalid topK, documentId, or minScore', async () => {
+      await expect(
+        service.retrieve({ query: 'test', topK: 0 }),
+      ).rejects.toThrow(BadRequestException);
+
+      await expect(
+        service.retrieve({ query: 'test', topK: 51 }),
+      ).rejects.toThrow(BadRequestException);
+
+      await expect(
+        service.retrieve({ query: 'test', topK: 1.5 }),
+      ).rejects.toThrow(BadRequestException);
+
+      await expect(
+        service.retrieve({ query: 'test', documentId: 'bad-uuid' }),
+      ).rejects.toThrow(BadRequestException);
+
+      await expect(
+        service.retrieve({ query: 'test', minScore: 1.5 }),
+      ).rejects.toThrow(BadRequestException);
+
+      await expect(
+        service.retrieve({ query: 'test', minScore: -1.5 }),
+      ).rejects.toThrow(BadRequestException);
+    });
+
+    it('throws NotFoundException when completed document does not exist', async () => {
+      documentRepository.findOne.mockResolvedValueOnce(null);
+
+      await expect(
+        service.retrieve({
+          query: 'what is rag?',
+          documentId: DOC_ID,
+        }),
+      ).rejects.toThrow(NotFoundException);
+
+
+      expect(embeddingService.embedText).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('retrieve', () => {
+    it('embeds query and retrieves completed document chunks with default topK', async () => {
+      const vector = makeVector(2);
+
+      embeddingService.embedText.mockResolvedValueOnce(vector);
+
+      chunkRepository.query.mockResolvedValueOnce([
+        {
+          chunkId: CHUNK_ID_1,
+          documentId: DOC_ID,
+          chunkIndex: 0,
+          pageNumber: 1,
+          content: 'RAG stands for Retrieval-Augmented Generation.',
+          embeddingModel: 'jina-embeddings-v3',
+          metadata: { format: 'pdf' },
+          filename: 'manual.pdf',
+          mimeType: 'application/pdf',
+          distance: '0.125',
+          score: '0.875',
+        },
+        {
+          chunkId: CHUNK_ID_2,
+          documentId: DOC_ID,
+          chunkIndex: 2,
+          pageNumber: null,
+          content: 'Vector similarity uses cosine distance.',
+          embeddingModel: 'jina-embeddings-v3',
+          metadata: null,
+          filename: 'manual.pdf',
+          mimeType: 'application/pdf',
+          distance: 0.25,
+          score: 0.75,
+        },
+      ]);
+
+      const result = await service.retrieve({
+        query: '  What is RAG?  ',
+      });
+
+      expect(embeddingService.embedText).toHaveBeenCalledWith('What is RAG?');
+
+      expect(chunkRepository.query).toHaveBeenCalledTimes(1);
+
+      const [sql] = chunkRepository.query.mock.calls[0] as [
+        string,
+        Array<string | number>,
+      ];
+
+      expect(sql).toContain('c.embedding <=> $1::vector');
+      expect(sql).toContain('c.embedding IS NOT NULL');
+
+      expect(result).toEqual({
+        query: 'What is RAG?',
+        topK: DEFAULT_TOP_K,
+        totalFound: 2,
+        chunks: [
+          {
+            chunkId: CHUNK_ID_1,
+            documentId: DOC_ID,
+            chunkIndex: 0,
+            pageNumber: 1,
+            content: 'RAG stands for Retrieval-Augmented Generation.',
+            embeddingModel: 'jina-embeddings-v3',
+            metadata: { format: 'pdf' },
+            filename: 'manual.pdf',
+            mimeType: 'application/pdf',
+            distance: 0.125,
+            score: 0.875,
+            citationNumber: 1,
+          },
+          {
+            chunkId: CHUNK_ID_2,
+            documentId: DOC_ID,
+            chunkIndex: 2,
+            pageNumber: null,
+            content: 'Vector similarity uses cosine distance.',
+            embeddingModel: 'jina-embeddings-v3',
+            metadata: {},
+            filename: 'manual.pdf',
+            mimeType: 'application/pdf',
+            distance: 0.25,
+            score: 0.75,
+            citationNumber: 2,
+          },
+        ],
+      });
+    });
+
+    it('applies documentId, minScore, and custom topK filters', async () => {
+      const vector = makeVector(3);
+
+      embeddingService.embedText.mockResolvedValueOnce(vector);
+      chunkRepository.query.mockResolvedValueOnce([]);
+
+      const result = await service.retrieve({
+        query: 'pgvector index',
+        topK: 8,
+        documentId: DOC_ID,
+        minScore: 0.5,
+      });
+
+
+      const [sql, params] = chunkRepository.query.mock.calls[0] as [
+        string,
+        Array<string | number>,
+      ];
+
+      expect(sql).toContain('c.document_id = $3');
+      expect(sql).toContain(
+        '(1 - (c.embedding <=> $1::vector)) >= $4',
+      );
+      expect(sql).toContain('LIMIT $5');
+
+      expect(params).toEqual([
+        `[${vector.join(',')}]`,
+        DocumentStatus.COMPLETED,
+        DOC_ID,
+        0.5,
+        8,
+      ]);
+
+      expect(result.totalFound).toBe(0);
+      expect(result.chunks).toEqual([]);
+    });
+
+    it('throws InternalServerErrorException when query embedding dimensionality mismatches', async () => {
+      embeddingService.embedText.mockResolvedValueOnce(makeVector(1, 512));
+
+      await expect(
+        service.retrieve({ query: 'dimension check' }),
+      ).rejects.toThrow(InternalServerErrorException);
+
+      expect(chunkRepository.query).not.toHaveBeenCalled();
+    });
+  });
+});
