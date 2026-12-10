@@ -4,6 +4,7 @@ import {
   Injectable,
   InternalServerErrorException,
   NotFoundException,
+  UnauthorizedException,
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
@@ -20,6 +21,9 @@ import {
 
 export const DEFAULT_TOP_K = 5;
 export const MAX_TOP_K = 50;
+export const RRF_K = 60;
+export const MIN_HYBRID_CANDIDATES = 20;
+export const MAX_HYBRID_CANDIDATES = 100;
 
 const UUID_PATTERN =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
@@ -36,6 +40,8 @@ interface RetrievalQueryRow {
   mimeType: string | null;
   distance: number | string;
   score: number | string;
+  keywordScore?: number | string | null;
+  rrfScore?: number | string | null;
 }
 
 @Injectable()
@@ -48,9 +54,35 @@ export class RetrievalService {
     private readonly embeddingService: EmbeddingService,
   ) { }
 
-  async retrieve(dto: RetrievDto): Promise<RetrievalResult> {
-    if (!dto || typeof dto.query !== 'string' || dto.query.trim().length === 0) {
-      throw new BadRequestException('query must be a non-empty string.');
+  private validateUserId(userId: string): string {
+    if (typeof userId !== 'string' || userId.trim().length === 0) {
+      throw new UnauthorizedException(
+        'Authenticated user is required.',
+      );
+    }
+
+    return userId.trim();
+  }
+
+  /**
+   * Performs hybrid retrieval combining pgvector cosine similarity
+   * and PostgreSQL full-text search using Reciprocal Rank Fusion.
+   * Results are always restricted to the authenticated user.
+   */
+  async retrieve(
+    dto: RetrievDto,
+    userId: string,
+  ): Promise<RetrievalResult> {
+    const authenticatedUserId = this.validateUserId(userId);
+
+    if (
+      !dto ||
+      typeof dto.query !== 'string' ||
+      dto.query.trim().length === 0
+    ) {
+      throw new BadRequestException(
+        'query must be a non-empty string.',
+      );
     }
 
     const query = dto.query.trim();
@@ -58,10 +90,12 @@ export class RetrievalService {
     const documentId = this.validateOptionalUuid(dto.documentId);
     const minScore = this.resolveMinScore(dto.minScore);
 
+    // Verify that a requested document belongs to this user.
     if (documentId) {
       const document = await this.documentRepository.findOne({
         where: {
           id: documentId,
+          userId: authenticatedUserId,
           status: DocumentStatus.COMPLETED,
         },
       });
@@ -76,14 +110,22 @@ export class RetrievalService {
     const queryVector = await this.embeddingService.embedText(query);
     const vectorLiteral = this.formatVectorLiteral(queryVector);
 
+    const candidateLimit = Math.min(
+      Math.max(topK * 4, MIN_HYBRID_CANDIDATES),
+      MAX_HYBRID_CANDIDATES,
+    );
+
     const params: Array<string | number> = [
       vectorLiteral,
       DocumentStatus.COMPLETED,
+      query,
+      authenticatedUserId,
     ];
 
     const whereClauses: string[] = [
       'c.embedding IS NOT NULL',
       'd.status = $2',
+      'd.user_id = $4',
     ];
 
     if (documentId) {
@@ -98,26 +140,94 @@ export class RetrievalService {
       );
     }
 
+    params.push(candidateLimit);
+    const candidateLimitParamIndex = params.length;
+
     params.push(topK);
     const limitParamIndex = params.length;
 
     const sql = `
+      WITH base_chunks AS (
+        SELECT
+          c.id AS "chunkId",
+          c.document_id AS "documentId",
+          c.chunk_index AS "chunkIndex",
+          c.page_number AS "pageNumber",
+          c.content AS "content",
+          c.embedding_model AS "embeddingModel",
+          c.metadata AS "metadata",
+          d.filename AS "filename",
+          d.mime_type AS "mimeType",
+          (c.embedding <=> $1::vector) AS "distance",
+          (1 - (c.embedding <=> $1::vector)) AS "score",
+          ts_rank_cd(
+            to_tsvector('english', c.content),
+            websearch_to_tsquery('english', $3)
+          ) AS "keywordScore"
+        FROM chunks c
+        INNER JOIN documents d ON d.id = c.document_id
+        WHERE ${whereClauses.join(' AND ')}
+      ),
+      vector_candidates AS (
+        SELECT
+          "chunkId",
+          ROW_NUMBER() OVER (
+            ORDER BY "distance" ASC, "chunkIndex" ASC
+          ) AS vector_rank
+        FROM base_chunks
+        ORDER BY "distance" ASC, "chunkIndex" ASC
+        LIMIT $${candidateLimitParamIndex}
+      ),
+      keyword_candidates AS (
+        SELECT
+          "chunkId",
+          ROW_NUMBER() OVER (
+            ORDER BY "keywordScore" DESC, "distance" ASC
+          ) AS keyword_rank
+        FROM base_chunks
+        WHERE to_tsvector('english', "content")
+          @@ websearch_to_tsquery('english', $3)
+        ORDER BY "keywordScore" DESC, "distance" ASC
+        LIMIT $${candidateLimitParamIndex}
+      ),
+      fused AS (
+        SELECT
+          COALESCE(v."chunkId", k."chunkId") AS "chunkId",
+          (
+            COALESCE(
+              1.0 / (${RRF_K} + v.vector_rank),
+              0.0
+            ) +
+            COALESCE(
+              1.0 / (${RRF_K} + k.keyword_rank),
+              0.0
+            )
+          ) AS "rrfScore"
+        FROM vector_candidates v
+        FULL OUTER JOIN keyword_candidates k
+          ON v."chunkId" = k."chunkId"
+      )
       SELECT
-        c.id AS "chunkId",
-        c.document_id AS "documentId",
-        c.chunk_index AS "chunkIndex",
-        c.page_number AS "pageNumber",
-        c.content AS "content",
-        c.embedding_model AS "embeddingModel",
-        c.metadata AS "metadata",
-        d.filename AS "filename",
-        d.mime_type AS "mimeType",
-        (c.embedding <=> $1::vector) AS "distance",
-        (1 - (c.embedding <=> $1::vector)) AS "score"
-      FROM chunks c
-      INNER JOIN documents d ON d.id = c.document_id
-      WHERE ${whereClauses.join(' AND ')}
-      ORDER BY c.embedding <=> $1::vector ASC, c.chunk_index ASC
+        b."chunkId",
+        b."documentId",
+        b."chunkIndex",
+        b."pageNumber",
+        b."content",
+        b."embeddingModel",
+        b."metadata",
+        b."filename",
+        b."mimeType",
+        b."distance",
+        b."score",
+        b."keywordScore",
+        f."rrfScore"
+      FROM fused f
+      INNER JOIN base_chunks b
+        ON b."chunkId" = f."chunkId"
+      ORDER BY
+        f."rrfScore" DESC,
+        b."distance" ASC,
+        b."chunkIndex" ASC
       LIMIT $${limitParamIndex}
     `;
 
@@ -141,6 +251,13 @@ export class RetrievalService {
       mimeType: row.mimeType,
       distance: Number(row.distance),
       score: Number(row.score),
+      ...(row.keywordScore !== null &&
+        row.keywordScore !== undefined
+        ? { keywordScore: Number(row.keywordScore) }
+        : {}),
+      ...(row.rrfScore !== null && row.rrfScore !== undefined
+        ? { rrfScore: Number(row.rrfScore) }
+        : {}),
       citationNumber: index + 1,
     }));
 
@@ -213,7 +330,10 @@ export class RetrievalService {
     if (
       !Array.isArray(vector) ||
       vector.length !== EMBEDDING_DIMENSIONS ||
-      !vector.every((val) => typeof val === 'number' && Number.isFinite(val))
+      !vector.every(
+        (val) =>
+          typeof val === 'number' && Number.isFinite(val),
+      )
     ) {
       throw new InternalServerErrorException(
         `Expected a ${EMBEDDING_DIMENSIONS}-dimensional numeric query embedding.`,

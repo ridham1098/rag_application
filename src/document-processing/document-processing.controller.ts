@@ -4,9 +4,11 @@ import {
   Controller,
   Post,
   UploadedFile,
+  UseGuards,
   UseInterceptors,
 } from '@nestjs/common';
 import { FileInterceptor } from '@nestjs/platform-express';
+import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
 import {
   DocumentProcessingService,
   isSupportedDocumentFile,
@@ -17,6 +19,7 @@ import {
 const MAX_FILE_SIZE_BYTES = 20 * 1024 * 1024;
 
 @Controller('document-processing')
+@UseGuards(JwtAuthGuard)
 export class DocumentProcessingController {
   constructor(
     private readonly documentProcessingService: DocumentProcessingService,

@@ -46,6 +46,8 @@ export interface RetrievedChunk {
   mimeType: string | null;
   distance: number;
   score: number;
+  keywordScore?: number;
+  rrfScore?: number;
   citationNumber: number;
 }
 

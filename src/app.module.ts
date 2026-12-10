@@ -4,6 +4,7 @@ import { TypeOrmModule } from '@nestjs/typeorm';
 import { createObserveModule } from '@nestjs/observe';
 import { AppController } from './app.controller';
 import { AppService } from './app.service';
+import { ConversationsModule } from './conversations/conversations.module';
 import { DocumentsModule } from './documents/documents.module';
 import { EmbeddingModule } from './embedding/embedding.module';
 import { GenerationModule } from './generation/generation.module';
@@ -14,7 +15,9 @@ import {
   Document,
   Message,
   MessageSource,
+  User,
 } from './entities';
+import { AuthModule } from './auth/auth.module';
 
 
 export const { ObserveModule, ObserveInstrument } = createObserveModule();
@@ -35,7 +38,7 @@ export const { ObserveModule, ObserveInstrument } = createObserveModule();
         username: configService.get<string>('DB_USERNAME'),
         password: configService.get<string>('DB_PASSWORD'),
         database: configService.get<string>('DB_NAME'),
-        entities: [Document, Chunk, Conversation, Message, MessageSource],
+        entities: [Document, Chunk, Conversation, Message, MessageSource, User],
         autoLoadEntities: true,
         synchronize: false,
       }),
@@ -47,10 +50,12 @@ export const { ObserveModule, ObserveInstrument } = createObserveModule();
       appSecret: process.env.OBSERVE_APP_SECRET ?? 'YOUR_APP_SECRET',
       serviceId: 'rag-backend',
     }),
+    ConversationsModule,
     DocumentsModule,
     EmbeddingModule,
     GenerationModule,
     RetrievalModule,
+    AuthModule,
   ],
   controllers: [AppController],
   providers: [AppService],

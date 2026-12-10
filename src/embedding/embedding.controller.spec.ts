@@ -1,13 +1,18 @@
 import { Test, TestingModule } from '@nestjs/testing';
+import { type AuthenticatedUser } from '../auth/strategies/jwt.strategy';
 import { Chunk } from '../entities';
 import { EmbeddingController } from './embedding.controller';
 import {
   EMBEDDING_DIMENSIONS,
   EmbeddingService,
-  OPENAI_EMBEDDING_MODEL,
+  JINA_EMBEDDING_MODEL,
 } from './embedding.service';
 
 const DOC_ID = '11111111-1111-4111-8111-111111111111';
+const AUTH_USER: AuthenticatedUser = {
+  userId: '99999999-9999-4999-8999-999999999999',
+  email: 'user@example.com',
+};
 
 describe('EmbeddingController', () => {
   let controller: EmbeddingController;
@@ -21,7 +26,7 @@ describe('EmbeddingController', () => {
       findPendingChunks: jest.fn().mockResolvedValue([]),
       processPendingChunks: jest.fn().mockResolvedValue({
         processedCount: 1,
-        model: OPENAI_EMBEDDING_MODEL,
+        model: JINA_EMBEDDING_MODEL,
         dimensions: EMBEDDING_DIMENSIONS,
         completedDocumentIds: [DOC_ID],
         chunks: [],
@@ -49,30 +54,36 @@ describe('EmbeddingController', () => {
     });
     embeddingService.findPendingChunks.mockResolvedValueOnce([chunk]);
 
-    const result = await controller.getPendingChunks(DOC_ID, 10);
+    const result = await controller.getPendingChunks(AUTH_USER, DOC_ID, 10);
 
     expect(embeddingService.findPendingChunks).toHaveBeenCalledWith({
       documentId: DOC_ID,
       limit: 10,
+      userId: AUTH_USER.userId,
     });
     expect(result).toEqual({ count: 1, chunks: [chunk] });
   });
 
   it('forwards body and query parameters to processPendingChunks on POST /embedding/process', async () => {
-    await controller.processPending({ documentId: DOC_ID, limit: 20 });
+    await controller.processPending(AUTH_USER, {
+      documentId: DOC_ID,
+      limit: 20,
+    });
 
     expect(embeddingService.processPendingChunks).toHaveBeenCalledWith({
       documentId: DOC_ID,
       limit: 20,
+      userId: AUTH_USER.userId,
     });
   });
 
   it('forwards documentId param on POST /embedding/documents/:documentId', async () => {
-    await controller.processDocumentPending(DOC_ID, { limit: 15 });
+    await controller.processDocumentPending(DOC_ID, AUTH_USER, { limit: 15 });
 
     expect(embeddingService.processPendingChunks).toHaveBeenCalledWith({
       documentId: DOC_ID,
       limit: 15,
+      userId: AUTH_USER.userId,
     });
   });
 });

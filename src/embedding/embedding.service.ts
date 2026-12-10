@@ -6,6 +6,7 @@ import {
   InternalServerErrorException,
   Logger,
   NotFoundException,
+  UnauthorizedException,
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { InjectRepository } from '@nestjs/typeorm';
@@ -27,11 +28,13 @@ const UUID_PATTERN =
 export interface FindPendingChunksOptions {
   documentId?: string;
   limit?: number;
+  userId: string;
 }
 
 export interface ProcessPendingEmbeddingsOptions {
   documentId?: string;
   limit?: number;
+  userId: string;
 }
 
 export interface EmbeddedChunkSummary {
@@ -76,23 +79,57 @@ export class EmbeddingService {
     private readonly configService: ConfigService,
   ) { }
 
+  private validateUserId(userId: string): string {
+    if (typeof userId !== 'string' || userId.trim().length === 0) {
+      throw new UnauthorizedException(
+        'Authenticated user is required.',
+      );
+    }
+
+    return userId.trim();
+  }
+
   async findPendingChunks(
-    options: FindPendingChunksOptions = {},
+    options: FindPendingChunksOptions,
   ): Promise<Chunk[]> {
+    const userId = this.validateUserId(options.userId);
     const documentId = this.validateOptionalDocumentId(options.documentId);
     const limit = this.resolveLimit(options.limit);
+
+    const userFilter = {
+      document: {
+        userId,
+      },
+    };
 
     return this.chunkRepository.find({
       where: documentId
         ? [
-          { documentId, embeddingModel: PENDING_EMBEDDING_MODEL },
-          { documentId, embedding: IsNull() },
+          {
+            documentId,
+            embeddingModel: PENDING_EMBEDDING_MODEL,
+            ...userFilter,
+          },
+          {
+            documentId,
+            embedding: IsNull(),
+            ...userFilter,
+          },
         ]
         : [
-          { embeddingModel: PENDING_EMBEDDING_MODEL },
-          { embedding: IsNull() },
+          {
+            embeddingModel: PENDING_EMBEDDING_MODEL,
+            ...userFilter,
+          },
+          {
+            embedding: IsNull(),
+            ...userFilter,
+          },
         ],
-      order: { documentId: 'ASC', chunkIndex: 'ASC' },
+      order: {
+        documentId: 'ASC',
+        chunkIndex: 'ASC',
+      },
       take: limit,
     });
   }
@@ -102,14 +139,18 @@ export class EmbeddingService {
    * saves them in PostgreSQL and completes fully embedded documents.
    */
   async processPendingChunks(
-    options: ProcessPendingEmbeddingsOptions = {},
+    options: ProcessPendingEmbeddingsOptions,
   ): Promise<ProcessPendingEmbeddingsResult> {
+    const userId = this.validateUserId(options.userId);
     const documentId = this.validateOptionalDocumentId(options.documentId);
     const limit = this.resolveLimit(options.limit);
 
     if (documentId) {
       const document = await this.documentRepository.findOne({
-        where: { id: documentId },
+        where: {
+          id: documentId,
+          userId,
+        },
       });
 
       if (!document) {
@@ -119,7 +160,12 @@ export class EmbeddingService {
       }
     }
 
-    const pendingChunks = await this.findPendingChunks({ documentId, limit });
+    const pendingChunks = await this.findPendingChunks({
+      documentId,
+      limit,
+      userId,
+    });
+
     const model = this.getEmbeddingModel();
 
     if (pendingChunks.length === 0) {
@@ -172,8 +218,10 @@ export class EmbeddingService {
       ...new Set(updatedChunks.map((chunk) => chunk.documentId)),
     ];
 
-    const completedDocumentIds =
-      await this.markCompletedDocuments(touchedDocumentIds);
+    const completedDocumentIds = await this.markCompletedDocuments(
+      touchedDocumentIds,
+      userId,
+    );
 
     return {
       processedCount: updatedChunks.length,
@@ -198,7 +246,9 @@ export class EmbeddingService {
    */
   async embedText(text: string): Promise<number[]> {
     if (!text || text.trim().length === 0) {
-      throw new BadRequestException('Text for embedding must not be empty.');
+      throw new BadRequestException(
+        'Text for embedding must not be empty.',
+      );
     }
 
     const [vector] = await this.embedTexts([text], 'retrieval.query');
@@ -229,8 +279,17 @@ export class EmbeddingService {
       offset < texts.length;
       offset += DEFAULT_EMBEDDING_BATCH_SIZE
     ) {
-      const batch = texts.slice(offset, offset + DEFAULT_EMBEDDING_BATCH_SIZE);
-      const vectors = await this.requestEmbeddingsBatch(batch, model, task);
+      const batch = texts.slice(
+        offset,
+        offset + DEFAULT_EMBEDDING_BATCH_SIZE,
+      );
+
+      const vectors = await this.requestEmbeddingsBatch(
+        batch,
+        model,
+        task,
+      );
+
       results.push(...vectors);
     }
 
@@ -247,7 +306,9 @@ export class EmbeddingService {
       : JINA_EMBEDDING_MODEL;
   }
 
-  private validateOptionalDocumentId(documentId?: string): string | undefined {
+  private validateOptionalDocumentId(
+    documentId?: string,
+  ): string | undefined {
     if (documentId === undefined) {
       return undefined;
     }
@@ -274,7 +335,11 @@ export class EmbeddingService {
       return DEFAULT_PROCESS_LIMIT;
     }
 
-    if (!Number.isInteger(limit) || limit < 1 || limit > MAX_PROCESS_LIMIT) {
+    if (
+      !Number.isInteger(limit) ||
+      limit < 1 ||
+      limit > MAX_PROCESS_LIMIT
+    ) {
       throw new BadRequestException(
         `limit must be an integer between 1 and ${MAX_PROCESS_LIMIT}.`,
       );
@@ -285,21 +350,35 @@ export class EmbeddingService {
 
   private async markCompletedDocuments(
     documentIds: readonly string[],
+    userId: string,
   ): Promise<string[]> {
     const completedDocumentIds: string[] = [];
 
     for (const documentId of documentIds) {
       const remainingPending = await this.chunkRepository.count({
         where: [
-          { documentId, embeddingModel: PENDING_EMBEDDING_MODEL },
-          { documentId, embedding: IsNull() },
+          {
+            documentId,
+            embeddingModel: PENDING_EMBEDDING_MODEL,
+            document: { userId },
+          },
+          {
+            documentId,
+            embedding: IsNull(),
+            document: { userId },
+          },
         ],
       });
 
       if (remainingPending === 0) {
         await this.documentRepository.update(
-          { id: documentId },
-          { status: DocumentStatus.COMPLETED },
+          {
+            id: documentId,
+            userId,
+          },
+          {
+            status: DocumentStatus.COMPLETED,
+          },
         );
 
         completedDocumentIds.push(documentId);
@@ -314,7 +393,9 @@ export class EmbeddingService {
     model: string,
     task: 'retrieval.query' | 'retrieval.passage',
   ): Promise<number[][]> {
-    const apiKey = this.configService.get<string>('JINA_API_KEY')?.trim();
+    const apiKey = this.configService
+      .get<string>('JINA_API_KEY')
+      ?.trim();
 
     if (!apiKey) {
       throw new InternalServerErrorException(
@@ -347,9 +428,12 @@ export class EmbeddingService {
         signal: AbortSignal.timeout(timeoutMs),
       });
     } catch (error) {
-      const message = error instanceof Error ? error.message : String(error);
+      const message =
+        error instanceof Error ? error.message : String(error);
 
-      this.logger.error(`Failed to reach Jina AI Embeddings API: ${message}`);
+      this.logger.error(
+        `Failed to reach Jina AI Embeddings API: ${message}`,
+      );
 
       throw new BadGatewayException(
         `Failed to reach Jina AI Embeddings API: ${message}`,
@@ -385,7 +469,8 @@ export class EmbeddingService {
   }
 
   private resolveTimeoutMs(): number {
-    const rawTimeout = this.configService.get<string>('JINA_TIMEOUT_MS');
+    const rawTimeout =
+      this.configService.get<string>('JINA_TIMEOUT_MS');
 
     if (!rawTimeout) {
       return DEFAULT_JINA_TIMEOUT_MS;
@@ -402,7 +487,10 @@ export class EmbeddingService {
     payload: JinaEmbeddingResponse,
     expectedCount: number,
   ): number[][] {
-    if (!Array.isArray(payload.data) || payload.data.length !== expectedCount) {
+    if (
+      !Array.isArray(payload.data) ||
+      payload.data.length !== expectedCount
+    ) {
       const actualCount = Array.isArray(payload.data)
         ? payload.data.length
         : 0;
@@ -412,7 +500,10 @@ export class EmbeddingService {
       );
     }
 
-    const sorted = [...payload.data].sort((a, b) => a.index - b.index);
+    const sorted = [...payload.data].sort(
+      (a, b) => a.index - b.index,
+    );
+
     const vectors: number[][] = [];
 
     for (let i = 0; i < sorted.length; i += 1) {
@@ -440,13 +531,20 @@ export class EmbeddingService {
     return vectors;
   }
 
-  private isValidEmbeddingVector(value: unknown): value is number[] {
-    if (!Array.isArray(value) || value.length !== EMBEDDING_DIMENSIONS) {
+  private isValidEmbeddingVector(
+    value: unknown,
+  ): value is number[] {
+    if (
+      !Array.isArray(value) ||
+      value.length !== EMBEDDING_DIMENSIONS
+    ) {
       return false;
     }
 
     return value.every(
-      (element) => typeof element === 'number' && Number.isFinite(element),
+      (element) =>
+        typeof element === 'number' &&
+        Number.isFinite(element),
     );
   }
 }

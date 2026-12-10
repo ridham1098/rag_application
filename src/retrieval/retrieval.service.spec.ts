@@ -151,6 +151,8 @@ describe('RetrievalService', () => {
           mimeType: 'application/pdf',
           distance: '0.125',
           score: '0.875',
+          keywordScore: '0.45',
+          rrfScore: '0.032787',
         },
         {
           chunkId: CHUNK_ID_2,
@@ -164,6 +166,8 @@ describe('RetrievalService', () => {
           mimeType: 'application/pdf',
           distance: 0.25,
           score: 0.75,
+          keywordScore: 0,
+          rrfScore: 0.016129,
         },
       ]);
 
@@ -175,13 +179,21 @@ describe('RetrievalService', () => {
 
       expect(chunkRepository.query).toHaveBeenCalledTimes(1);
 
-      const [sql] = chunkRepository.query.mock.calls[0] as [
+      const [sql, params] = chunkRepository.query.mock.calls[0] as [
         string,
         Array<string | number>,
       ];
 
       expect(sql).toContain('c.embedding <=> $1::vector');
       expect(sql).toContain('c.embedding IS NOT NULL');
+      expect(sql).toContain('websearch_to_tsquery');
+      expect(params).toEqual([
+        `[${vector.join(',')}]`,
+        DocumentStatus.COMPLETED,
+        'What is RAG?',
+        20,
+        DEFAULT_TOP_K,
+      ]);
 
       expect(result).toEqual({
         query: 'What is RAG?',
@@ -200,6 +212,8 @@ describe('RetrievalService', () => {
             mimeType: 'application/pdf',
             distance: 0.125,
             score: 0.875,
+            keywordScore: 0.45,
+            rrfScore: 0.032787,
             citationNumber: 1,
           },
           {
@@ -214,6 +228,8 @@ describe('RetrievalService', () => {
             mimeType: 'application/pdf',
             distance: 0.25,
             score: 0.75,
+            keywordScore: 0,
+            rrfScore: 0.016129,
             citationNumber: 2,
           },
         ],
@@ -239,17 +255,19 @@ describe('RetrievalService', () => {
         Array<string | number>,
       ];
 
-      expect(sql).toContain('c.document_id = $3');
+      expect(sql).toContain('c.document_id = $4');
       expect(sql).toContain(
-        '(1 - (c.embedding <=> $1::vector)) >= $4',
+        '(1 - (c.embedding <=> $1::vector)) >= $5',
       );
-      expect(sql).toContain('LIMIT $5');
+      expect(sql).toContain('LIMIT $7');
 
       expect(params).toEqual([
         `[${vector.join(',')}]`,
         DocumentStatus.COMPLETED,
+        'pgvector index',
         DOC_ID,
         0.5,
+        32,
         8,
       ]);
 

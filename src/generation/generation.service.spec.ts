@@ -1,23 +1,30 @@
+
 import {
   BadGatewayException,
   BadRequestException,
   InternalServerErrorException,
+  NotFoundException,
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { Test, TestingModule } from '@nestjs/testing';
 import { type RetrievedChunk } from '../retrieval/dto/retriev.dto';
+import { RetrievalService } from '../retrieval/retrieval.service';
 import {
-  DEFAULT_LLM_MODEL,
+  DEFAULT_GENERATION_TEMPERATURE,
+  DEFAULT_GROQ_MODEL,
   GenerationService,
-  NO_CONTEXT_FALLBACK_ANSWER,
+  MAX_CONTEXT_CHARS,
+  NO_RELEVANT_CHUNKS_ANSWER,
 } from './generation.service';
+
+const DOC_ID = '11111111-1111-4111-8111-111111111111';
 
 function makeRetrievedChunk(
   overrides: Partial<RetrievedChunk> = {},
 ): RetrievedChunk {
   return {
     chunkId: '33333333-3333-4333-8333-333333333333',
-    documentId: '11111111-1111-4111-8111-111111111111',
+    documentId: DOC_ID,
     chunkIndex: 0,
     pageNumber: 1,
     content: 'TypeORM integrates with PostgreSQL and pgvector.',
@@ -27,6 +34,8 @@ function makeRetrievedChunk(
     mimeType: 'application/pdf',
     distance: 0.12,
     score: 0.88,
+    keywordScore: 0.4,
+    rrfScore: 0.032,
     citationNumber: 1,
     ...overrides,
   };
@@ -34,197 +43,362 @@ function makeRetrievedChunk(
 
 describe('GenerationService', () => {
   let service: GenerationService;
+
+  let retrievalService: {
+    retrieve: jest.Mock;
+  };
+
   let configValues: Record<string, string | undefined>;
-  let fetchSpy: jest.SpyInstance;
+  let completionsCreateMock: jest.Mock;
 
   beforeEach(async () => {
     configValues = {
-      LLM_API_KEY: 'test-llm-key',
+      GROQ_API_KEY: 'test-groq-key',
+    };
+
+    retrievalService = {
+      retrieve: jest.fn().mockResolvedValue({
+        query: 'What is pgvector?',
+        topK: 5,
+        totalFound: 0,
+        chunks: [],
+      }),
     };
 
     const configService = {
       get: jest.fn((key: string) => configValues[key]),
     };
 
-    fetchSpy = jest.spyOn(globalThis, 'fetch');
-
-    const module: TestingModule = await Test.createTestingModule({
-      providers: [
-        GenerationService,
-        {
-          provide: ConfigService,
-          useValue: configService,
-        },
-      ],
-    }).compile();
-
-    service = module.get<GenerationService>(GenerationService);
-  });
-
-  afterEach(() => {
-    jest.restoreAllMocks();
-  });
-
-  describe('input validation', () => {
-    it('throws BadRequestException when query is empty', async () => {
-      await expect(
-        service.generateAnswer({ query: '   ', chunks: [] }),
-      ).rejects.toThrow(BadRequestException);
-      expect(fetchSpy).not.toHaveBeenCalled();
-    });
-
-    it('throws BadRequestException when temperature or maxTokens is invalid', async () => {
-      const chunks = [makeRetrievedChunk()];
-
-      await expect(
-        service.generateAnswer({
-          query: 'What is pgvector?',
-          chunks,
-          temperature: 2.5,
-        }),
-      ).rejects.toThrow(BadRequestException);
-
-      await expect(
-        service.generateAnswer({
-          query: 'What is pgvector?',
-          chunks,
-          maxTokens: 0,
-        }),
-      ).rejects.toThrow(BadRequestException);
-    });
-  });
-
-  describe('generateAnswer', () => {
-    it('returns fallback answer without calling LLM when chunks are empty', async () => {
-      const result = await service.generateAnswer({
-        query: 'What is pgvector?',
-        chunks: [],
-      });
-
-      expect(result).toEqual({
-        answer: NO_CONTEXT_FALLBACK_ANSWER,
-        model: DEFAULT_LLM_MODEL,
-        citations: [],
-      });
-      expect(fetchSpy).not.toHaveBeenCalled();
-    });
-
-    it('sends context chunks and history to LLM API and returns answer with citations', async () => {
-      const chunk = makeRetrievedChunk();
-
-      fetchSpy.mockResolvedValueOnce(
-        new Response(
-          JSON.stringify({
-            model: 'gpt-4o-mini',
-            choices: [
-              {
-                message: {
-                  content: '  TypeORM works with PostgreSQL and pgvector [1].  ',
-                },
-              },
-            ],
-            usage: {
-              prompt_tokens: 120,
-              completion_tokens: 15,
-              total_tokens: 135,
-            },
-          }),
-          { status: 200, headers: { 'Content-Type': 'application/json' } },
-        ),
-      );
-
-      const result = await service.generateAnswer({
-        query: 'Does TypeORM support pgvector?',
-        chunks: [chunk],
-        history: [
-          { role: 'user', content: 'Hi' },
-          { role: 'assistant', content: 'Hello! Ask me about your docs.' },
-        ],
-        maxTokens: 300,
-      });
-
-      expect(fetchSpy).toHaveBeenCalledTimes(1);
-      const [url, init] = fetchSpy.mock.calls[0] as [string, RequestInit];
-      expect(url).toBe('https://api.openai.com/v1/chat/completions');
-      expect(init.method).toBe('POST');
-      expect(init.headers).toEqual({
-        'Content-Type': 'application/json',
-        Authorization: 'Bearer test-llm-key',
-      });
-
-      expect(typeof init.body).toBe('string');
-      const body = JSON.parse(init.body as string) as {
-        model: string;
-        temperature: number;
-        max_tokens: number;
-        messages: Array<{ role: string; content: string }>;
-      };
-      expect(body.model).toBe(DEFAULT_LLM_MODEL);
-      expect(body.temperature).toBe(0.2);
-      expect(body.max_tokens).toBe(300);
-      expect(body.messages).toHaveLength(4);
-      expect(body.messages[1]).toEqual({ role: 'user', content: 'Hi' });
-      expect(body.messages[3].content).toContain('[1] Source: guide.pdf (page 1)');
-      expect(body.messages[3].content).toContain(
-        'TypeORM integrates with PostgreSQL and pgvector.',
-      );
-
-      expect(result).toEqual({
-        answer: 'TypeORM works with PostgreSQL and pgvector [1].',
-        model: 'gpt-4o-mini',
-        citations: [
+    const module: TestingModule =
+      await Test.createTestingModule({
+        providers: [
+          GenerationService,
           {
-            citationNumber: 1,
-            chunkId: chunk.chunkId,
-            documentId: chunk.documentId,
-            filename: chunk.filename,
-            pageNumber: 1,
-            score: 0.88,
+            provide: ConfigService,
+            useValue: configService,
+          },
+          {
+            provide: RetrievalService,
+            useValue: retrievalService,
           },
         ],
-        usage: {
-          promptTokens: 120,
-          completionTokens: 15,
-          totalTokens: 135,
-        },
-      });
-    });
+      }).compile();
 
-    it('throws InternalServerErrorException when no LLM API key is configured', async () => {
-      configValues.LLM_API_KEY = undefined;
+    service = module.get<GenerationService>(GenerationService);
+
+    completionsCreateMock = jest.fn();
+
+    (
+      service as unknown as {
+        groq: {
+          chat: {
+            completions: {
+              create: jest.Mock;
+            };
+          };
+        };
+      }
+    ).groq = {
+      chat: {
+        completions: {
+          create: completionsCreateMock,
+        },
+      },
+    };
+  });
+
+  describe('input validation and error propagation', () => {
+    it('throws BadRequestException when query is empty or temperature is invalid', async () => {
+      await expect(
+        service.generateAnswer('   '),
+      ).rejects.toThrow(BadRequestException);
 
       await expect(
         service.generateAnswer({
           query: 'What is RAG?',
-          chunks: [makeRetrievedChunk()],
+          temperature: 2.5,
         }),
-      ).rejects.toThrow(InternalServerErrorException);
-      expect(fetchSpy).not.toHaveBeenCalled();
+      ).rejects.toThrow(BadRequestException);
+
+      expect(retrievalService.retrieve).not.toHaveBeenCalled();
     });
 
-    it('throws BadGatewayException when LLM API returns an HTTP error or empty answer', async () => {
-      const chunks = [makeRetrievedChunk()];
-
-      fetchSpy.mockResolvedValueOnce(
-        new Response(
-          JSON.stringify({ error: { message: 'Invalid API key' } }),
-          { status: 401 },
-        ),
+    it('propagates HttpException from RetrievalService instead of wrapping as 500', async () => {
+      retrievalService.retrieve.mockRejectedValueOnce(
+        new NotFoundException('Completed document not found.'),
       );
 
       await expect(
-        service.generateAnswer({ query: 'What is RAG?', chunks }),
+        service.generateAnswer({
+          query: 'What is RAG?',
+          documentId: DOC_ID,
+        }),
+      ).rejects.toThrow(NotFoundException);
+    });
+  });
+
+  describe('generateAnswer', () => {
+    it('returns fallback answer without calling Groq when no chunks are retrieved', async () => {
+      const result = await service.generateAnswer(
+        'What is pgvector?',
+      );
+
+      expect(result).toEqual({
+        query: 'What is pgvector?',
+        answer: NO_RELEVANT_CHUNKS_ANSWER,
+        model: DEFAULT_GROQ_MODEL,
+        sources: [],
+      });
+
+      expect(completionsCreateMock).not.toHaveBeenCalled();
+    });
+
+    it('throws InternalServerErrorException when GROQ_API_KEY is missing and chunks exist', async () => {
+      (service as unknown as { groq: null }).groq = null;
+
+      retrievalService.retrieve.mockResolvedValueOnce({
+        query: 'What is RAG?',
+        topK: 5,
+        totalFound: 1,
+        chunks: [makeRetrievedChunk()],
+      });
+
+      await expect(
+        service.generateAnswer('What is RAG?'),
+      ).rejects.toThrow(InternalServerErrorException);
+    });
+
+    it('passes metadata-rich context and temperature to Groq and returns answer with sources', async () => {
+      const chunk = makeRetrievedChunk();
+
+      retrievalService.retrieve.mockResolvedValueOnce({
+        query: 'Does TypeORM support pgvector?',
+        topK: 3,
+        totalFound: 1,
+        chunks: [chunk],
+      });
+
+      completionsCreateMock.mockResolvedValueOnce({
+        choices: [
+          {
+            message: {
+              content:
+                '  Yes, TypeORM integrates with PostgreSQL and pgvector [1].  ',
+            },
+          },
+        ],
+        usage: {
+          prompt_tokens: 110,
+          completion_tokens: 12,
+          total_tokens: 122,
+        },
+      });
+
+      const result = await service.generateAnswer({
+        query: 'Does TypeORM support pgvector?',
+        topK: 3,
+        documentId: DOC_ID,
+        minScore: 0.5,
+      });
+
+      expect(retrievalService.retrieve).toHaveBeenCalledWith({
+        query: 'Does TypeORM support pgvector?',
+        topK: 3,
+        documentId: DOC_ID,
+        minScore: 0.5,
+      });
+
+      expect(completionsCreateMock).toHaveBeenCalledTimes(1);
+
+      const callArgs = completionsCreateMock.mock.calls[0][0] as {
+        model: string;
+        temperature: number;
+        messages: Array<{
+          role: string;
+          content: string;
+        }>;
+      };
+
+      expect(callArgs.model).toBe(DEFAULT_GROQ_MODEL);
+
+      expect(callArgs.temperature).toBe(
+        DEFAULT_GENERATION_TEMPERATURE,
+      );
+
+      expect(callArgs.messages[1].content).toContain(
+        '[1] Source: guide.pdf | Page: 1 | Chunk: 0 | Score: 0.880',
+      );
+
+      expect(result).toEqual({
+        query: 'Does TypeORM support pgvector?',
+        answer:
+          'Yes, TypeORM integrates with PostgreSQL and pgvector [1].',
+        model: DEFAULT_GROQ_MODEL,
+        sources: [
+          {
+            citationNumber: 1,
+            chunkId: chunk.chunkId,
+            documentId: DOC_ID,
+            filename: 'guide.pdf',
+            content: chunk.content,
+            score: 0.88,
+            keywordScore: 0.4,
+            rrfScore: 0.032,
+            pageNumber: 1,
+          },
+        ],
+        usage: {
+          promptTokens: 110,
+          completionTokens: 12,
+          totalTokens: 122,
+        },
+      });
+    });
+
+    it('removes invalid citation numbers from the generated answer', async () => {
+      const chunk1 = makeRetrievedChunk({
+        citationNumber: 1,
+      });
+
+      const chunk2 = makeRetrievedChunk({
+        chunkId: '44444444-4444-4444-8444-444444444444',
+        citationNumber: 2,
+        chunkIndex: 1,
+        content: 'PostgreSQL supports extensions.',
+      });
+
+      retrievalService.retrieve.mockResolvedValueOnce({
+        query: 'Explain PostgreSQL and pgvector.',
+        topK: 2,
+        totalFound: 2,
+        chunks: [chunk1, chunk2],
+      });
+
+      completionsCreateMock.mockResolvedValueOnce({
+        choices: [
+          {
+            message: {
+              content:
+                'PostgreSQL supports pgvector [1]. It supports extensions [2]. Extra claim [6].',
+            },
+          },
+        ],
+      });
+
+      const result = await service.generateAnswer(
+        'Explain PostgreSQL and pgvector.',
+        2,
+      );
+
+      expect(result.answer).toBe(
+        'PostgreSQL supports pgvector [1]. It supports extensions [2]. Extra claim .',
+      );
+
+      expect(result.sources).toHaveLength(2);
+    });
+
+    it('preserves valid citations and removes all unknown citations', async () => {
+      retrievalService.retrieve.mockResolvedValueOnce({
+        query: 'Explain pgvector.',
+        topK: 1,
+        totalFound: 1,
+        chunks: [makeRetrievedChunk()],
+      });
+
+      completionsCreateMock.mockResolvedValueOnce({
+        choices: [
+          {
+            message: {
+              content: 'Answer [1]. Invalid [2]. Another invalid [99].',
+            },
+          },
+        ],
+      });
+
+      const result = await service.generateAnswer(
+        'Explain pgvector.',
+      );
+
+      expect(result.answer).toBe(
+        'Answer [1]. Invalid . Another invalid .',
+      );
+    });
+
+    it('truncates extra chunks when total context exceeds MAX_CONTEXT_CHARS', async () => {
+      const largeContent = 'A'.repeat(
+        MAX_CONTEXT_CHARS - 200,
+      );
+
+      const chunk1 = makeRetrievedChunk({
+        citationNumber: 1,
+        content: largeContent,
+      });
+
+      const chunk2 = makeRetrievedChunk({
+        chunkId: '44444444-4444-4444-8444-444444444444',
+        citationNumber: 2,
+        chunkIndex: 1,
+        content: 'B'.repeat(1000),
+      });
+
+      retrievalService.retrieve.mockResolvedValueOnce({
+        query: 'Summarize',
+        topK: 2,
+        totalFound: 2,
+        chunks: [chunk1, chunk2],
+      });
+
+      completionsCreateMock.mockResolvedValueOnce({
+        choices: [
+          {
+            message: {
+              content: 'Summary [1]. Invalid source [2].',
+            },
+          },
+        ],
+      });
+
+      const result = await service.generateAnswer(
+        'Summarize',
+        2,
+      );
+
+      expect(result.sources).toHaveLength(1);
+      expect(result.sources[0].citationNumber).toBe(1);
+
+      expect(result.answer).toBe(
+        'Summary [1]. Invalid source .',
+      );
+    });
+
+    it('throws BadGatewayException when Groq fails or returns empty content', async () => {
+      retrievalService.retrieve.mockResolvedValue({
+        query: 'What is RAG?',
+        topK: 5,
+        totalFound: 1,
+        chunks: [makeRetrievedChunk()],
+      });
+
+      completionsCreateMock.mockRejectedValueOnce(
+        new Error('Rate limit'),
+      );
+
+      await expect(
+        service.generateAnswer('What is RAG?'),
       ).rejects.toThrow(BadGatewayException);
 
-      fetchSpy.mockResolvedValueOnce(
-        new Response(
-          JSON.stringify({ choices: [{ message: { content: '   ' } }] }),
-          { status: 200 },
-        ),
-      );
+      completionsCreateMock.mockResolvedValueOnce({
+        choices: [
+          {
+            message: {
+              content: '   ',
+            },
+          },
+        ],
+      });
 
       await expect(
-        service.generateAnswer({ query: 'What is RAG?', chunks }),
+        service.generateAnswer('What is RAG?'),
       ).rejects.toThrow(BadGatewayException);
     });
   });

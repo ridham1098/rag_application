@@ -1,7 +1,9 @@
+
 import {
   BadRequestException,
   Injectable,
   NotFoundException,
+  UnauthorizedException,
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
@@ -35,20 +37,34 @@ export class DocumentsService {
   constructor(
     @InjectRepository(Document)
     private readonly documentRepository: Repository<Document>,
+
     @InjectRepository(Chunk)
     private readonly chunkRepository: Repository<Chunk>,
+
     private readonly documentProcessingService: DocumentProcessingService,
     private readonly chunkingService: ChunkingService,
-  ) {}
+  ) { }
+
+  private validateUserId(userId: string): void {
+    if (
+      typeof userId !== 'string' ||
+      userId.trim().length === 0
+    ) {
+      throw new UnauthorizedException(
+        'Authenticated user is required.',
+      );
+    }
+  }
 
   /**
-   * Validates the uploaded file, persists document metadata, extracts readable text,
-   * splits it into chunks, and stores those chunks in PostgreSQL.
+   * Uploads a document and stores its extracted chunks.
    */
   async createFromUpload(
     file: UploadedDocumentFile | undefined,
-    userId?: string,
+    userId: string,
   ): Promise<UploadDocumentResult> {
+    this.validateUserId(userId);
+
     if (!file) {
       throw new BadRequestException('File is required');
     }
@@ -67,25 +83,28 @@ export class DocumentsService {
       filename: file.originalname,
       mimeType: file.mimetype,
       sizeBytes: String(file.size),
-      userId: userId ?? null,
+      userId,
       status: DocumentStatus.PROCESSING,
     });
 
     const savedDocument = await this.documentRepository.save(document);
 
     try {
-      const extracted = await this.documentProcessingService.extractText(file);
+      const extracted =
+        await this.documentProcessingService.extractText(file);
+
       const chunkMetadata = {
         format: extracted.format,
         filename: file.originalname,
       };
+
       const generatedChunks = extracted.pages?.length
         ? this.chunkingService.chunkPages(extracted.pages, {
-            metadata: chunkMetadata,
-          })
+          metadata: chunkMetadata,
+        })
         : this.chunkingService.chunkText(extracted.text, {
-            metadata: chunkMetadata,
-          });
+          metadata: chunkMetadata,
+        });
 
       if (generatedChunks.length === 0) {
         throw new BadRequestException(
@@ -105,10 +124,13 @@ export class DocumentsService {
         }),
       );
 
-      const savedChunks = await this.chunkRepository.save(chunkEntities);
+      const savedChunks =
+        await this.chunkRepository.save(chunkEntities);
 
       savedDocument.status = DocumentStatus.UPLOADED;
-      const updatedDocument = await this.documentRepository.save(savedDocument);
+
+      const updatedDocument =
+        await this.documentRepository.save(savedDocument);
 
       return {
         document: updatedDocument,
@@ -125,38 +147,58 @@ export class DocumentsService {
       await this.chunkRepository
         .delete({ documentId: savedDocument.id })
         .catch(() => undefined);
+
       savedDocument.status = DocumentStatus.FAILED;
+
       await this.documentRepository.save(savedDocument);
+
       throw error;
     }
   }
 
   /**
-   * Returns all documents, optionally filtered by user ID, ordered newest first.
+   * Returns only the authenticated user's documents.
    */
-  async findAll(userId?: string): Promise<Document[]> {
+  async findAll(userId: string): Promise<Document[]> {
+    this.validateUserId(userId);
+
     return this.documentRepository.find({
-      where: userId ? { userId } : {},
+      where: { userId },
       order: { createdAt: 'DESC' },
     });
   }
 
   /**
-   * Fetches a single document by ID or throws NotFoundException.
+   * Finds a document only if it belongs to the authenticated user.
    */
-  async findOne(id: string): Promise<Document> {
-    const document = await this.documentRepository.findOne({ where: { id } });
+  async findOne(
+    id: string,
+    userId: string,
+  ): Promise<Document> {
+    this.validateUserId(userId);
+
+    const document = await this.documentRepository.findOne({
+      where: { id, userId },
+    });
+
     if (!document) {
-      throw new NotFoundException(`Document with id "${id}" not found`);
+      throw new NotFoundException(
+        `Document with id "${id}" not found`,
+      );
     }
+
     return document;
   }
 
   /**
-   * Returns all chunks belonging to a document ordered by chunkIndex.
+   * Returns chunks only after verifying document ownership.
    */
-  async findChunks(documentId: string): Promise<Chunk[]> {
-    await this.findOne(documentId);
+  async findChunks(
+    documentId: string,
+    userId: string,
+  ): Promise<Chunk[]> {
+    await this.findOne(documentId, userId);
+
     return this.chunkRepository.find({
       where: { documentId },
       order: { chunkIndex: 'ASC' },
@@ -164,27 +206,49 @@ export class DocumentsService {
   }
 
   /**
-   * Updates a document's processing status (`uploaded`, `processing`, `completed`, `failed`).
+   * Updates status only for the authenticated user's document.
    */
-  async updateStatus(id: string, status: DocumentStatus): Promise<Document> {
+  async updateStatus(
+    id: string,
+    status: DocumentStatus,
+    userId: string,
+  ): Promise<Document> {
+    this.validateUserId(userId);
+
     if (!ALLOWED_STATUSES.has(status)) {
       throw new BadRequestException(
         `Invalid status "${String(status)}". Allowed values: ${Object.values(DocumentStatus).join(', ')}`,
       );
     }
 
-    const document = await this.findOne(id);
+    const document = await this.findOne(id, userId);
+
     document.status = status;
+
     return this.documentRepository.save(document);
   }
 
   /**
-   * Deletes a document and its related chunks from PostgreSQL.
+   * Deletes only the authenticated user's document and its chunks.
    */
-  async remove(id: string): Promise<{ deleted: true; id: string }> {
-    const document = await this.findOne(id);
-    await this.chunkRepository.delete({ documentId: document.id });
-    await this.documentRepository.delete({ id: document.id });
-    return { deleted: true, id: document.id };
+  async remove(
+    id: string,
+    userId: string,
+  ): Promise<{ deleted: true; id: string }> {
+    const document = await this.findOne(id, userId);
+
+    await this.chunkRepository.delete({
+      documentId: document.id,
+    });
+
+    await this.documentRepository.delete({
+      id: document.id,
+      userId,
+    });
+
+    return {
+      deleted: true,
+      id: document.id,
+    };
   }
 }

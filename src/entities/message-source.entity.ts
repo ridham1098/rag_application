@@ -16,6 +16,7 @@ export class MessageSource {
   @JoinColumn({ name: 'message_id' })
   message: Message;
 
+
   @ManyToOne(() => Chunk, (chunk) => chunk.messageSources, {
     onDelete: 'CASCADE',
   })
