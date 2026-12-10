@@ -1,7 +1,9 @@
 
 import { Module } from '@nestjs/common';
 import { ConfigModule, ConfigService } from '@nestjs/config';
+import { APP_GUARD } from '@nestjs/core';
 import { TypeOrmModule } from '@nestjs/typeorm';
+import { ThrottlerGuard, ThrottlerModule } from '@nestjs/throttler';
 import { createObserveModule } from '@nestjs/observe';
 import * as Joi from 'joi';
 
@@ -28,7 +30,6 @@ export const { ObserveModule, ObserveInstrument } =
 
 // Environment variable validation
 const envValidationSchema = Joi.object({
-  // Application
   NODE_ENV: Joi.string()
     .valid('development', 'production', 'test')
     .default('development'),
@@ -58,18 +59,9 @@ const envValidationSchema = Joi.object({
   JWT_SECRET: Joi.string().min(32).required(),
   JWT_EXPIRES_IN: Joi.string().required(),
 
-  // Observe monitoring
-  OBSERVE_APP_KEY: Joi.string().when('NODE_ENV', {
-    is: 'production',
-    then: Joi.required(),
-    otherwise: Joi.optional(),
-  }),
-
-  OBSERVE_APP_SECRET: Joi.string().when('NODE_ENV', {
-    is: 'production',
-    then: Joi.required(),
-    otherwise: Joi.optional(),
-  }),
+  // Observe monitoring (optional)
+  OBSERVE_APP_KEY: Joi.string().optional(),
+  OBSERVE_APP_SECRET: Joi.string().optional(),
 }).unknown(true);
 
 @Module({
@@ -80,6 +72,15 @@ const envValidationSchema = Joi.object({
       validationSchema: envValidationSchema,
     }),
 
+    // Global rate limiting
+    ThrottlerModule.forRoot([
+      {
+        ttl: 60000,
+        limit: 100,
+      },
+    ]),
+
+    // PostgreSQL connection
     TypeOrmModule.forRootAsync({
       inject: [ConfigService],
       useFactory: (configService: ConfigService) => ({
@@ -102,6 +103,7 @@ const envValidationSchema = Joi.object({
       }),
     }),
 
+    // Observe monitoring (not connected yet)
     ObserveModule.forRoot({
       appKey: process.env.OBSERVE_APP_KEY ?? 'YOUR_APP_KEY',
       appSecret: process.env.OBSERVE_APP_SECRET ?? 'YOUR_APP_SECRET',
@@ -115,7 +117,15 @@ const envValidationSchema = Joi.object({
     RetrievalModule,
     AuthModule,
   ],
+
   controllers: [AppController],
-  providers: [AppService],
+
+  providers: [
+    AppService,
+    {
+      provide: APP_GUARD,
+      useClass: ThrottlerGuard,
+    },
+  ],
 })
 export class AppModule { }

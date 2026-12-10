@@ -1,19 +1,44 @@
+import { Logger, ValidationPipe } from '@nestjs/common';
 import { NestFactory } from '@nestjs/core';
+import helmet from 'helmet';
 import { AppModule, ObserveInstrument } from './app.module';
-import { ValidationPipe } from '@nestjs/common';
+import { AllExceptionsFilter } from './common/filters/all-exceptions/all-exceptions.filter';
+import { LoggingInterceptor } from './common/interceptors/logging/logging.interceptor';
 
 async function bootstrap() {
-  const app = await NestFactory.create(AppModule, {
-    instrument: ObserveInstrument,
-  });
-  app.useGlobalPipes(
-    new ValidationPipe({
-      whitelist: true,
-      transform: true,
-      forbidNonWhitelisted: true,
-    }),
-  );
-  await app.listen(process.env.PORT ?? 3000);
+  const logger = new Logger('Bootstrap');
+
+  try {
+    const app = await NestFactory.create(AppModule, {
+      instrument: ObserveInstrument,
+    });
+
+    app.useGlobalInterceptors(new LoggingInterceptor());
+    app.useGlobalFilters(new AllExceptionsFilter());
+    app.use(helmet());
+
+    app.useGlobalPipes(
+      new ValidationPipe({
+        whitelist: true,
+        transform: true,
+        forbidNonWhitelisted: true,
+      }),
+    );
+
+    const port = Number(process.env.PORT ?? 3000);
+
+    await app.listen(port);
+
+    logger.log(`Application running on port ${port}`);
+    logger.log(`Environment: ${process.env.NODE_ENV ?? 'development'}`);
+  } catch (error) {
+    logger.error(
+      'Application failed to start',
+      error instanceof Error ? error.stack : String(error),
+    );
+
+    process.exit(1);
+  }
 }
 
 void bootstrap();
