@@ -18,6 +18,7 @@ import {
 } from './embedding.service';
 
 const DOC_ID = '11111111-1111-4111-8111-111111111111';
+const USER_ID = '99999999-9999-4999-8999-999999999999';
 const CHUNK_ID_1 = '22222222-2222-4222-8222-222222222222';
 const CHUNK_ID_2 = '33333333-3333-4333-8333-333333333333';
 
@@ -119,14 +120,20 @@ describe('EmbeddingService', () => {
       const pending = [makeChunk()];
       chunkRepository.find.mockResolvedValueOnce(pending);
 
-      const result = await service.findPendingChunks();
+      const result = await service.findPendingChunks({ userId: USER_ID });
 
       expect(result).toEqual(pending);
 
       expect(chunkRepository.find).toHaveBeenCalledWith({
         where: [
-          { embeddingModel: PENDING_EMBEDDING_MODEL },
-          { embedding: IsNull() },
+          {
+            embeddingModel: PENDING_EMBEDDING_MODEL,
+            document: { userId: USER_ID },
+          },
+          {
+            embedding: IsNull(),
+            document: { userId: USER_ID },
+          },
         ],
         order: { documentId: 'ASC', chunkIndex: 'ASC' },
         take: 100,
@@ -134,12 +141,24 @@ describe('EmbeddingService', () => {
     });
 
     it('filters pending chunks by documentId and custom limit', async () => {
-      await service.findPendingChunks({ documentId: DOC_ID, limit: 25 });
+      await service.findPendingChunks({
+        userId: USER_ID,
+        documentId: DOC_ID,
+        limit: 25,
+      });
 
       expect(chunkRepository.find).toHaveBeenCalledWith({
         where: [
-          { documentId: DOC_ID, embeddingModel: PENDING_EMBEDDING_MODEL },
-          { documentId: DOC_ID, embedding: IsNull() },
+          {
+            documentId: DOC_ID,
+            embeddingModel: PENDING_EMBEDDING_MODEL,
+            document: { userId: USER_ID },
+          },
+          {
+            documentId: DOC_ID,
+            embedding: IsNull(),
+            document: { userId: USER_ID },
+          },
         ],
         order: { documentId: 'ASC', chunkIndex: 'ASC' },
         take: 25,
@@ -148,16 +167,16 @@ describe('EmbeddingService', () => {
 
     it('throws BadRequestException for invalid documentId or invalid limit', async () => {
       await expect(
-        service.findPendingChunks({ documentId: 'not-a-uuid' }),
+        service.findPendingChunks({ userId: USER_ID, documentId: 'not-a-uuid' }),
       ).rejects.toThrow(BadRequestException);
 
-      await expect(service.findPendingChunks({ limit: 0 })).rejects.toThrow(
-        BadRequestException,
-      );
+      await expect(
+        service.findPendingChunks({ userId: USER_ID, limit: 0 }),
+      ).rejects.toThrow(BadRequestException);
 
-      await expect(service.findPendingChunks({ limit: 1001 })).rejects.toThrow(
-        BadRequestException,
-      );
+      await expect(
+        service.findPendingChunks({ userId: USER_ID, limit: 1001 }),
+      ).rejects.toThrow(BadRequestException);
     });
   });
 
@@ -165,7 +184,7 @@ describe('EmbeddingService', () => {
     it('returns zero counts without calling Jina when no pending chunks exist', async () => {
       chunkRepository.find.mockResolvedValueOnce([]);
 
-      const result = await service.processPendingChunks();
+      const result = await service.processPendingChunks({ userId: USER_ID });
 
       expect(result).toEqual({
         processedCount: 0,
@@ -182,7 +201,7 @@ describe('EmbeddingService', () => {
       documentRepository.findOne.mockResolvedValueOnce(null);
 
       await expect(
-        service.processPendingChunks({ documentId: DOC_ID }),
+        service.processPendingChunks({ userId: USER_ID, documentId: DOC_ID }),
       ).rejects.toThrow(NotFoundException);
 
       expect(fetchSpy).not.toHaveBeenCalled();
@@ -224,6 +243,7 @@ describe('EmbeddingService', () => {
       );
 
       const result = await service.processPendingChunks({
+        userId: USER_ID,
         documentId: DOC_ID,
       });
 
@@ -258,7 +278,7 @@ describe('EmbeddingService', () => {
       expect(chunkRepository.save).toHaveBeenCalledWith([chunk1, chunk2]);
 
       expect(documentRepository.update).toHaveBeenCalledWith(
-        { id: DOC_ID },
+        { id: DOC_ID, userId: USER_ID },
         { status: DocumentStatus.COMPLETED },
       );
 
@@ -304,7 +324,10 @@ describe('EmbeddingService', () => {
         ),
       );
 
-      const result = await service.processPendingChunks({ limit: 1 });
+      const result = await service.processPendingChunks({
+        userId: USER_ID,
+        limit: 1,
+      });
 
       expect(result.completedDocumentIds).toEqual([]);
       expect(documentRepository.update).not.toHaveBeenCalled();
@@ -346,7 +369,7 @@ describe('EmbeddingService', () => {
           ),
         );
 
-      const result = await service.processPendingChunks();
+      const result = await service.processPendingChunks({ userId: USER_ID });
 
       expect(fetchSpy).toHaveBeenCalledTimes(2);
       expect(chunkRepository.save).toHaveBeenCalledTimes(2);
@@ -357,9 +380,9 @@ describe('EmbeddingService', () => {
       configValues.JINA_API_KEY = undefined;
       chunkRepository.find.mockResolvedValueOnce([makeChunk()]);
 
-      await expect(service.processPendingChunks()).rejects.toThrow(
-        InternalServerErrorException,
-      );
+      await expect(
+        service.processPendingChunks({ userId: USER_ID }),
+      ).rejects.toThrow(InternalServerErrorException);
 
       expect(fetchSpy).not.toHaveBeenCalled();
     });
@@ -376,9 +399,9 @@ describe('EmbeddingService', () => {
         ),
       );
 
-      await expect(service.processPendingChunks()).rejects.toThrow(
-        BadGatewayException,
-      );
+      await expect(
+        service.processPendingChunks({ userId: USER_ID }),
+      ).rejects.toThrow(BadGatewayException);
 
       expect(chunkRepository.save).not.toHaveBeenCalled();
     });
@@ -395,9 +418,9 @@ describe('EmbeddingService', () => {
         ),
       );
 
-      await expect(service.processPendingChunks()).rejects.toThrow(
-        BadGatewayException,
-      );
+      await expect(
+        service.processPendingChunks({ userId: USER_ID }),
+      ).rejects.toThrow(BadGatewayException);
 
       expect(chunkRepository.save).not.toHaveBeenCalled();
     });
@@ -407,9 +430,9 @@ describe('EmbeddingService', () => {
         makeChunk({ content: '   ' }),
       ]);
 
-      await expect(service.processPendingChunks()).rejects.toThrow(
-        BadRequestException,
-      );
+      await expect(
+        service.processPendingChunks({ userId: USER_ID }),
+      ).rejects.toThrow(BadRequestException);
 
       expect(fetchSpy).not.toHaveBeenCalled();
     });

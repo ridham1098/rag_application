@@ -1,3 +1,4 @@
+
 import { BadRequestException, NotFoundException } from '@nestjs/common';
 import { Test, TestingModule } from '@nestjs/testing';
 import { getRepositoryToken } from '@nestjs/typeorm';
@@ -12,6 +13,7 @@ const CHUNK_ID = '44444444-4444-4444-8444-444444444444';
 
 describe('ConversationsService', () => {
   let service: ConversationsService;
+
   let conversationRepository: {
     create: jest.Mock;
     save: jest.Mock;
@@ -19,15 +21,18 @@ describe('ConversationsService', () => {
     findOne: jest.Mock;
     delete: jest.Mock;
   };
+
   let messageRepository: {
     create: jest.Mock;
     save: jest.Mock;
     find: jest.Mock;
   };
+
   let messageSourceRepository: {
     create: jest.Mock;
     save: jest.Mock;
   };
+
   let generationService: {
     generateAnswer: jest.Mock;
   };
@@ -49,12 +54,14 @@ describe('ConversationsService', () => {
     };
 
     let msgSeq = 0;
+
     messageRepository = {
       create: jest.fn((data: Partial<Message>) =>
         Object.assign(new Message(), data),
       ),
       save: jest.fn(async (msg: Message) => {
         msgSeq += 1;
+
         return Object.assign(new Message(), msg, {
           id: msg.id ?? `msg-${msgSeq}`,
           createdAt: msg.createdAt ?? new Date('2026-12-09T00:00:00Z'),
@@ -86,7 +93,11 @@ describe('ConversationsService', () => {
             pageNumber: 1,
           },
         ],
-        usage: { promptTokens: 50, completionTokens: 12, totalTokens: 62 },
+        usage: {
+          promptTokens: 50,
+          completionTokens: 12,
+          totalTokens: 62,
+        },
       }),
     };
 
@@ -117,22 +128,26 @@ describe('ConversationsService', () => {
 
   describe('create, findAll, findOne, remove', () => {
     it('creates and persists a new conversation', async () => {
-      const result = await service.create({
-        userId: USER_ID,
-        title: '  My RAG Chat  ',
-      });
+      const result = await service.create(
+        { title: '  My RAG Chat  ' },
+        USER_ID,
+      );
 
       expect(conversationRepository.create).toHaveBeenCalledWith({
         userId: USER_ID,
         title: 'My RAG Chat',
       });
+
       expect(conversationRepository.save).toHaveBeenCalledTimes(1);
       expect(result.id).toBe(CONV_ID);
       expect(result.title).toBe('My RAG Chat');
     });
 
     it('lists conversations filtered by userId ordered newest first', async () => {
-      const rows = [Object.assign(new Conversation(), { id: CONV_ID })];
+      const rows = [
+        Object.assign(new Conversation(), { id: CONV_ID }),
+      ];
+
       conversationRepository.find.mockResolvedValueOnce(rows);
 
       const result = await service.findAll(USER_ID);
@@ -141,6 +156,7 @@ describe('ConversationsService', () => {
         where: { userId: USER_ID },
         order: { createdAt: 'DESC' },
       });
+
       expect(result).toEqual(rows);
     });
 
@@ -148,7 +164,9 @@ describe('ConversationsService', () => {
       const conv = Object.assign(new Conversation(), {
         id: CONV_ID,
         title: 'Chat',
+        userId: USER_ID,
       });
+
       const msg = Object.assign(new Message(), {
         id: 'm1',
         role: 'assistant',
@@ -158,44 +176,73 @@ describe('ConversationsService', () => {
           Object.assign(new MessageSource(), { citationNumber: 1 }),
         ],
       });
+
       conversationRepository.findOne.mockResolvedValueOnce(conv);
       messageRepository.find.mockResolvedValueOnce([msg]);
 
-      const result = await service.findOne(CONV_ID);
+      const result = await service.findOne(CONV_ID, USER_ID);
+
+      expect(conversationRepository.findOne).toHaveBeenCalledWith({
+        where: { id: CONV_ID, userId: USER_ID },
+      });
 
       expect(messageRepository.find).toHaveBeenCalledWith({
         where: { conversationId: CONV_ID },
         relations: { sources: true },
         order: { createdAt: 'ASC', id: 'ASC' },
       });
-      expect(result.messages[0].sources.map((s) => s.citationNumber)).toEqual([
-        1, 2,
-      ]);
+
+      expect(
+        result.messages[0].sources.map((s) => s.citationNumber),
+      ).toEqual([1, 2]);
     });
 
     it('throws NotFoundException when conversation is missing on findOne or remove', async () => {
       conversationRepository.findOne.mockResolvedValue(null);
 
-      await expect(service.findOne(CONV_ID)).rejects.toThrow(NotFoundException);
-      await expect(service.remove(CONV_ID)).rejects.toThrow(NotFoundException);
+      await expect(
+        service.findOne(CONV_ID, USER_ID),
+      ).rejects.toThrow(NotFoundException);
+
+      await expect(
+        service.remove(CONV_ID, USER_ID),
+      ).rejects.toThrow(NotFoundException);
     });
 
-    it('deletes an existing conversation', async () => {
+    it('deletes an existing conversation belonging to the user', async () => {
       conversationRepository.findOne.mockResolvedValueOnce(
-        Object.assign(new Conversation(), { id: CONV_ID }),
+        Object.assign(new Conversation(), {
+          id: CONV_ID,
+          userId: USER_ID,
+        }),
       );
 
-      const result = await service.remove(CONV_ID);
+      const result = await service.remove(CONV_ID, USER_ID);
 
-      expect(conversationRepository.delete).toHaveBeenCalledWith({ id: CONV_ID });
-      expect(result).toEqual({ deleted: true, id: CONV_ID });
+      expect(conversationRepository.findOne).toHaveBeenCalledWith({
+        where: { id: CONV_ID, userId: USER_ID },
+      });
+
+      expect(conversationRepository.delete).toHaveBeenCalledWith({
+        id: CONV_ID,
+        userId: USER_ID,
+      });
+
+      expect(result).toEqual({
+        deleted: true,
+        id: CONV_ID,
+      });
     });
   });
 
   describe('sendMessage', () => {
     it('throws BadRequestException when query is empty', async () => {
       await expect(
-        service.sendMessage(CONV_ID, { query: '   ' }),
+        service.sendMessage(
+          CONV_ID,
+          { query: '   ' },
+          USER_ID,
+        ),
       ).rejects.toThrow(BadRequestException);
     });
 
@@ -203,8 +250,16 @@ describe('ConversationsService', () => {
       conversationRepository.findOne.mockResolvedValueOnce(null);
 
       await expect(
-        service.sendMessage(CONV_ID, { query: 'What is RAG?' }),
+        service.sendMessage(
+          CONV_ID,
+          { query: 'What is RAG?' },
+          USER_ID,
+        ),
       ).rejects.toThrow(NotFoundException);
+
+      expect(conversationRepository.findOne).toHaveBeenCalledWith({
+        where: { id: CONV_ID, userId: USER_ID },
+      });
     });
 
     it('continues conversation with history, auto-titles, and saves user, assistant, and sources', async () => {
@@ -213,7 +268,11 @@ describe('ConversationsService', () => {
         userId: USER_ID,
         title: null,
       });
-      conversationRepository.findOne.mockResolvedValueOnce(existingConversation);
+
+      conversationRepository.findOne.mockResolvedValueOnce(
+        existingConversation,
+      );
+
       messageRepository.find.mockResolvedValueOnce([
         Object.assign(new Message(), {
           role: 'user',
@@ -225,14 +284,23 @@ describe('ConversationsService', () => {
         }),
       ]);
 
-      const result = await service.sendMessage(CONV_ID, {
-        query: '  What is RAG?  ',
-        topK: 4,
-        documentId: DOC_ID,
+      const result = await service.sendMessage(
+        CONV_ID,
+        {
+          query: '  What is RAG?  ',
+          topK: 4,
+          documentId: DOC_ID,
+        },
+        USER_ID,
+      );
+
+      expect(conversationRepository.findOne).toHaveBeenCalledWith({
+        where: { id: CONV_ID, userId: USER_ID },
       });
 
       expect(generationService.generateAnswer).toHaveBeenCalledWith({
         query: 'What is RAG?',
+        userId: USER_ID,
         topK: 4,
         documentId: DOC_ID,
         minScore: undefined,
@@ -244,15 +312,22 @@ describe('ConversationsService', () => {
       });
 
       expect(conversationRepository.save).toHaveBeenCalledWith(
-        expect.objectContaining({ id: CONV_ID, title: 'What is RAG?' }),
+        expect.objectContaining({
+          id: CONV_ID,
+          title: 'What is RAG?',
+        }),
       );
+
       expect(messageRepository.save).toHaveBeenCalledTimes(2);
+
       expect(result.userMessage.role).toBe('user');
       expect(result.userMessage.content).toBe('What is RAG?');
+
       expect(result.assistantMessage.role).toBe('assistant');
       expect(result.assistantMessage.content).toBe(
         'RAG stands for Retrieval-Augmented Generation [1].',
       );
+
       expect(messageSourceRepository.save).toHaveBeenCalledWith([
         expect.objectContaining({
           messageId: result.assistantMessage.id,
@@ -261,6 +336,10 @@ describe('ConversationsService', () => {
           score: 0.9,
         }),
       ]);
+
+      expect(result.sources).toHaveLength(1);
+      expect(result.model).toBe('openai/gpt-oss-20b');
+      expect(result.usage?.totalTokens).toBe(62);
     });
   });
 });

@@ -11,6 +11,8 @@ import {
   type UploadedDocumentFile,
 } from './documents.service';
 
+const USER_ID = '22222222-2222-2222-2222-222222222222';
+
 describe('DocumentsService', () => {
   let service: DocumentsService;
   let documentRepository: {
@@ -181,7 +183,7 @@ describe('DocumentsService', () => {
         buffer: Buffer.from('%PDF-1.4'),
       };
 
-      const result = await service.createFromUpload(file);
+      const result = await service.createFromUpload(file, USER_ID);
 
       expect(result.chunkCount).toBe(2);
       expect(result.chunks[0].pageNumber).toBe(1);
@@ -201,7 +203,7 @@ describe('DocumentsService', () => {
         buffer: Buffer.from('corrupt'),
       };
 
-      await expect(service.createFromUpload(file)).rejects.toThrow(
+      await expect(service.createFromUpload(file, USER_ID)).rejects.toThrow(
         BadRequestException,
       );
 
@@ -214,26 +216,32 @@ describe('DocumentsService', () => {
     });
 
     it('throws BadRequestException when file is missing, empty, or unsupported', async () => {
-      await expect(service.createFromUpload(undefined)).rejects.toThrow(
-        BadRequestException,
-      );
-
       await expect(
-        service.createFromUpload({
-          originalname: 'empty.txt',
-          mimetype: 'text/plain',
-          size: 0,
-          buffer: Buffer.alloc(0),
-        }),
+        service.createFromUpload(undefined, USER_ID),
       ).rejects.toThrow(BadRequestException);
 
       await expect(
-        service.createFromUpload({
-          originalname: 'bad.exe',
-          mimetype: 'application/x-msdownload',
-          size: 10,
-          buffer: Buffer.from('x'),
-        }),
+        service.createFromUpload(
+          {
+            originalname: 'empty.txt',
+            mimetype: 'text/plain',
+            size: 0,
+            buffer: Buffer.alloc(0),
+          },
+          USER_ID,
+        ),
+      ).rejects.toThrow(BadRequestException);
+
+      await expect(
+        service.createFromUpload(
+          {
+            originalname: 'bad.exe',
+            mimetype: 'application/x-msdownload',
+            size: 10,
+            buffer: Buffer.from('x'),
+          },
+          USER_ID,
+        ),
       ).rejects.toThrow(BadRequestException);
     });
   });
@@ -255,7 +263,7 @@ describe('DocumentsService', () => {
     it('throws NotFoundException when document does not exist', async () => {
       documentRepository.findOne.mockResolvedValue(null);
 
-      await expect(service.findOne('missing-id')).rejects.toThrow(
+      await expect(service.findOne('missing-id', USER_ID)).rejects.toThrow(
         NotFoundException,
       );
     });
@@ -268,7 +276,7 @@ describe('DocumentsService', () => {
       documentRepository.findOne.mockResolvedValue(existing);
       chunkRepository.find.mockResolvedValue(chunks);
 
-      const result = await service.findChunks('doc-1');
+      const result = await service.findChunks('doc-1', USER_ID);
 
       expect(chunkRepository.find).toHaveBeenCalledWith({
         where: { documentId: 'doc-1' },
@@ -289,6 +297,7 @@ describe('DocumentsService', () => {
       const updated = await service.updateStatus(
         'doc-1',
         DocumentStatus.PROCESSING,
+        USER_ID,
       );
 
       expect(updated.status).toBe(DocumentStatus.PROCESSING);
@@ -297,7 +306,7 @@ describe('DocumentsService', () => {
 
     it('throws BadRequestException for invalid status', async () => {
       await expect(
-        service.updateStatus('doc-1', 'invalid' as DocumentStatus),
+        service.updateStatus('doc-1', 'invalid' as DocumentStatus, USER_ID),
       ).rejects.toThrow(BadRequestException);
     });
   });
@@ -307,12 +316,15 @@ describe('DocumentsService', () => {
       const existing = { id: 'doc-1' } as Document;
       documentRepository.findOne.mockResolvedValue(existing);
 
-      const result = await service.remove('doc-1');
+      const result = await service.remove('doc-1', USER_ID);
 
       expect(chunkRepository.delete).toHaveBeenCalledWith({
         documentId: 'doc-1',
       });
-      expect(documentRepository.delete).toHaveBeenCalledWith({ id: 'doc-1' });
+      expect(documentRepository.delete).toHaveBeenCalledWith({
+        id: 'doc-1',
+        userId: USER_ID,
+      });
       expect(result).toEqual({ deleted: true, id: 'doc-1' });
     });
   });

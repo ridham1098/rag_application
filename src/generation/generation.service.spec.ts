@@ -4,6 +4,7 @@ import {
   BadRequestException,
   InternalServerErrorException,
   NotFoundException,
+  UnauthorizedException,
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { Test, TestingModule } from '@nestjs/testing';
@@ -18,6 +19,7 @@ import {
 } from './generation.service';
 
 const DOC_ID = '11111111-1111-4111-8111-111111111111';
+const USER_ID = '22222222-2222-4222-8222-222222222222';
 
 function makeRetrievedChunk(
   overrides: Partial<RetrievedChunk> = {},
@@ -110,15 +112,30 @@ describe('GenerationService', () => {
   describe('input validation and error propagation', () => {
     it('throws BadRequestException when query is empty or temperature is invalid', async () => {
       await expect(
-        service.generateAnswer('   '),
+        service.generateAnswer({
+          query: '   ',
+          userId: USER_ID,
+        }),
       ).rejects.toThrow(BadRequestException);
 
       await expect(
         service.generateAnswer({
           query: 'What is RAG?',
+          userId: USER_ID,
           temperature: 2.5,
         }),
       ).rejects.toThrow(BadRequestException);
+
+      expect(retrievalService.retrieve).not.toHaveBeenCalled();
+    });
+
+    it('throws UnauthorizedException when userId is missing', async () => {
+      await expect(
+        service.generateAnswer({
+          query: 'What is RAG?',
+          userId: '',
+        }),
+      ).rejects.toThrow(UnauthorizedException);
 
       expect(retrievalService.retrieve).not.toHaveBeenCalled();
     });
@@ -131,17 +148,29 @@ describe('GenerationService', () => {
       await expect(
         service.generateAnswer({
           query: 'What is RAG?',
+          userId: USER_ID,
           documentId: DOC_ID,
         }),
       ).rejects.toThrow(NotFoundException);
+
+      expect(retrievalService.retrieve).toHaveBeenCalledWith(
+        {
+          query: 'What is RAG?',
+          topK: 5,
+          documentId: DOC_ID,
+          minScore: undefined,
+        },
+        USER_ID,
+      );
     });
   });
 
   describe('generateAnswer', () => {
     it('returns fallback answer without calling Groq when no chunks are retrieved', async () => {
-      const result = await service.generateAnswer(
-        'What is pgvector?',
-      );
+      const result = await service.generateAnswer({
+        query: 'What is pgvector?',
+        userId: USER_ID,
+      });
 
       expect(result).toEqual({
         query: 'What is pgvector?',
@@ -150,10 +179,20 @@ describe('GenerationService', () => {
         sources: [],
       });
 
+      expect(retrievalService.retrieve).toHaveBeenCalledWith(
+        {
+          query: 'What is pgvector?',
+          topK: 5,
+          documentId: undefined,
+          minScore: undefined,
+        },
+        USER_ID,
+      );
+
       expect(completionsCreateMock).not.toHaveBeenCalled();
     });
 
-    it('throws InternalServerErrorException when GROQ_API_KEY is missing and chunks exist', async () => {
+    it('throws InternalServerErrorException when Groq client is unavailable and chunks exist', async () => {
       (service as unknown as { groq: null }).groq = null;
 
       retrievalService.retrieve.mockResolvedValueOnce({
@@ -164,11 +203,14 @@ describe('GenerationService', () => {
       });
 
       await expect(
-        service.generateAnswer('What is RAG?'),
+        service.generateAnswer({
+          query: 'What is RAG?',
+          userId: USER_ID,
+        }),
       ).rejects.toThrow(InternalServerErrorException);
     });
 
-    it('passes metadata-rich context and temperature to Groq and returns answer with sources', async () => {
+    it('passes context and temperature to Groq and returns answer with sources', async () => {
       const chunk = makeRetrievedChunk();
 
       retrievalService.retrieve.mockResolvedValueOnce({
@@ -196,17 +238,21 @@ describe('GenerationService', () => {
 
       const result = await service.generateAnswer({
         query: 'Does TypeORM support pgvector?',
+        userId: USER_ID,
         topK: 3,
         documentId: DOC_ID,
         minScore: 0.5,
       });
 
-      expect(retrievalService.retrieve).toHaveBeenCalledWith({
-        query: 'Does TypeORM support pgvector?',
-        topK: 3,
-        documentId: DOC_ID,
-        minScore: 0.5,
-      });
+      expect(retrievalService.retrieve).toHaveBeenCalledWith(
+        {
+          query: 'Does TypeORM support pgvector?',
+          topK: 3,
+          documentId: DOC_ID,
+          minScore: 0.5,
+        },
+        USER_ID,
+      );
 
       expect(completionsCreateMock).toHaveBeenCalledTimes(1);
 
@@ -226,7 +272,11 @@ describe('GenerationService', () => {
       );
 
       expect(callArgs.messages[1].content).toContain(
-        '[1] Source: guide.pdf | Page: 1 | Chunk: 0 | Score: 0.880',
+        '[1]\nFilename: guide.pdf\nPage: 1',
+      );
+
+      expect(callArgs.messages[1].content).toContain(
+        'TypeORM integrates with PostgreSQL and pgvector.',
       );
 
       expect(result).toEqual({
@@ -285,10 +335,11 @@ describe('GenerationService', () => {
         ],
       });
 
-      const result = await service.generateAnswer(
-        'Explain PostgreSQL and pgvector.',
-        2,
-      );
+      const result = await service.generateAnswer({
+        query: 'Explain PostgreSQL and pgvector.',
+        userId: USER_ID,
+        topK: 2,
+      });
 
       expect(result.answer).toBe(
         'PostgreSQL supports pgvector [1]. It supports extensions [2]. Extra claim .',
@@ -315,16 +366,17 @@ describe('GenerationService', () => {
         ],
       });
 
-      const result = await service.generateAnswer(
-        'Explain pgvector.',
-      );
+      const result = await service.generateAnswer({
+        query: 'Explain pgvector.',
+        userId: USER_ID,
+      });
 
       expect(result.answer).toBe(
         'Answer [1]. Invalid . Another invalid .',
       );
     });
 
-    it('truncates extra chunks when total context exceeds MAX_CONTEXT_CHARS', async () => {
+    it('skips extra chunks when total context exceeds MAX_CONTEXT_CHARS', async () => {
       const largeContent = 'A'.repeat(
         MAX_CONTEXT_CHARS - 200,
       );
@@ -358,10 +410,11 @@ describe('GenerationService', () => {
         ],
       });
 
-      const result = await service.generateAnswer(
-        'Summarize',
-        2,
-      );
+      const result = await service.generateAnswer({
+        query: 'Summarize',
+        userId: USER_ID,
+        topK: 2,
+      });
 
       expect(result.sources).toHaveLength(1);
       expect(result.sources[0].citationNumber).toBe(1);
@@ -384,7 +437,10 @@ describe('GenerationService', () => {
       );
 
       await expect(
-        service.generateAnswer('What is RAG?'),
+        service.generateAnswer({
+          query: 'What is RAG?',
+          userId: USER_ID,
+        }),
       ).rejects.toThrow(BadGatewayException);
 
       completionsCreateMock.mockResolvedValueOnce({
@@ -398,7 +454,10 @@ describe('GenerationService', () => {
       });
 
       await expect(
-        service.generateAnswer('What is RAG?'),
+        service.generateAnswer({
+          query: 'What is RAG?',
+          userId: USER_ID,
+        }),
       ).rejects.toThrow(BadGatewayException);
     });
   });

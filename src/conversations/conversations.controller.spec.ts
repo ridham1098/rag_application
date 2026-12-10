@@ -43,10 +43,10 @@ describe('ConversationsController', () => {
 
   it('forwards authenticated userId for create, findAll, findOne, sendMessage, and remove', async () => {
     await controller.create(AUTH_USER, { title: 'Test' });
-    expect(conversationsService.create).toHaveBeenCalledWith({
-      title: 'Test',
-      userId: AUTH_USER.userId,
-    });
+    expect(conversationsService.create).toHaveBeenCalledWith(
+      { title: 'Test' },
+      AUTH_USER.userId,
+    );
 
     await controller.findAll(AUTH_USER);
     expect(conversationsService.findAll).toHaveBeenCalledWith(AUTH_USER.userId);

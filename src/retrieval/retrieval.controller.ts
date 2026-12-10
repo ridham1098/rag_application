@@ -10,13 +10,10 @@ import {
 } from '@nestjs/common';
 
 import { RetrievalService } from './retrieval.service';
-import { RetrieveDto } from './dto/retriev.dto';
-
+import { RetrievDto } from './dto/retriev.dto';
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
-import {
-  CurrentUser,
-  AuthenticatedUser,
-} from '../auth/decorators/current-user.decorator';
+import { CurrentUser } from '../auth/decorators/current-user.decorator';
+import { type AuthenticatedUser } from '../auth/strategies/jwt.strategy';
 
 @Controller('retrieval')
 @UseGuards(JwtAuthGuard)
@@ -27,7 +24,7 @@ export class RetrievalController {
 
   @Post('search')
   async searchByQuery(
-    @Body() dto: RetrieveDto,
+    @Body() dto: RetrievDto,
     @CurrentUser() user: AuthenticatedUser,
   ) {
     return this.retrievalService.retrieve(

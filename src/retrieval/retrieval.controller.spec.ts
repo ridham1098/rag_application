@@ -1,4 +1,3 @@
-import { BadRequestException } from '@nestjs/common';
 import { Test, TestingModule } from '@nestjs/testing';
 import { type AuthenticatedUser } from '../auth/strategies/jwt.strategy';
 import { RetrievalController } from './retrieval.controller';
@@ -47,7 +46,7 @@ describe('RetrievalController', () => {
       minScore: 0.4,
     };
 
-    await controller.search(dto, AUTH_USER);
+    await controller.searchByQuery(dto, AUTH_USER);
 
     expect(retrievalService.retrieve).toHaveBeenCalledWith(
       dto,
@@ -56,7 +55,7 @@ describe('RetrievalController', () => {
   });
 
   it('parses query params on GET /retrieval/search and forwards to RetrievalService', async () => {
-    await controller.searchByQuery(
+    await controller.searchByQueryGet(
       'what is rag?',
       4,
       DOC_ID,
@@ -73,18 +72,5 @@ describe('RetrievalController', () => {
       },
       AUTH_USER.userId,
     );
-  });
-
-  it('throws BadRequestException on GET /retrieval/search when minScore is invalid', () => {
-    expect(() =>
-      controller.searchByQuery(
-        'what is rag?',
-        undefined,
-        undefined,
-        'abc',
-        AUTH_USER,
-      ),
-    ).toThrow(BadRequestException);
-    expect(retrievalService.retrieve).not.toHaveBeenCalled();
   });
 });

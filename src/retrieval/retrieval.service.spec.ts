@@ -3,6 +3,7 @@ import {
   BadRequestException,
   InternalServerErrorException,
   NotFoundException,
+  UnauthorizedException,
 } from '@nestjs/common';
 import { Test, TestingModule } from '@nestjs/testing';
 import { getRepositoryToken } from '@nestjs/typeorm';
@@ -14,6 +15,7 @@ import { Chunk, Document, DocumentStatus } from '../entities';
 import { DEFAULT_TOP_K, RetrievalService } from './retrieval.service';
 
 const DOC_ID = '11111111-1111-4111-8111-111111111111';
+const USER_ID = '22222222-2222-4222-8222-222222222222';
 const CHUNK_ID_1 = '33333333-3333-4333-8333-333333333333';
 const CHUNK_ID_2 = '44444444-4444-4444-8444-444444444444';
 
@@ -79,12 +81,19 @@ describe('RetrievalService', () => {
   });
 
   describe('input validation', () => {
-    it('throws BadRequestException when query is empty or missing', async () => {
-      await expect(service.retrieve({ query: '   ' })).rejects.toThrow(
-        BadRequestException,
-      );
+    it('throws UnauthorizedException when userId is missing', async () => {
+      await expect(
+        service.retrieve({ query: 'What is RAG?' }, ''),
+      ).rejects.toThrow(UnauthorizedException);
+      expect(embeddingService.embedText).not.toHaveBeenCalled();
+    });
 
-      await expect(service.retrieve({ query: '' })).rejects.toThrow(
+    it('throws BadRequestException when query is empty or missing', async () => {
+      await expect(
+        service.retrieve({ query: '   ' }, USER_ID),
+      ).rejects.toThrow(BadRequestException);
+
+      await expect(service.retrieve({ query: '' }, USER_ID)).rejects.toThrow(
         BadRequestException,
       );
 
@@ -93,27 +102,27 @@ describe('RetrievalService', () => {
 
     it('throws BadRequestException for invalid topK, documentId, or minScore', async () => {
       await expect(
-        service.retrieve({ query: 'test', topK: 0 }),
+        service.retrieve({ query: 'test', topK: 0 }, USER_ID),
       ).rejects.toThrow(BadRequestException);
 
       await expect(
-        service.retrieve({ query: 'test', topK: 51 }),
+        service.retrieve({ query: 'test', topK: 51 }, USER_ID),
       ).rejects.toThrow(BadRequestException);
 
       await expect(
-        service.retrieve({ query: 'test', topK: 1.5 }),
+        service.retrieve({ query: 'test', topK: 1.5 }, USER_ID),
       ).rejects.toThrow(BadRequestException);
 
       await expect(
-        service.retrieve({ query: 'test', documentId: 'bad-uuid' }),
+        service.retrieve({ query: 'test', documentId: 'bad-uuid' }, USER_ID),
       ).rejects.toThrow(BadRequestException);
 
       await expect(
-        service.retrieve({ query: 'test', minScore: 1.5 }),
+        service.retrieve({ query: 'test', minScore: 1.5 }, USER_ID),
       ).rejects.toThrow(BadRequestException);
 
       await expect(
-        service.retrieve({ query: 'test', minScore: -1.5 }),
+        service.retrieve({ query: 'test', minScore: -1.5 }, USER_ID),
       ).rejects.toThrow(BadRequestException);
     });
 
@@ -121,12 +130,14 @@ describe('RetrievalService', () => {
       documentRepository.findOne.mockResolvedValueOnce(null);
 
       await expect(
-        service.retrieve({
-          query: 'what is rag?',
-          documentId: DOC_ID,
-        }),
+        service.retrieve(
+          {
+            query: 'what is rag?',
+            documentId: DOC_ID,
+          },
+          USER_ID,
+        ),
       ).rejects.toThrow(NotFoundException);
-
 
       expect(embeddingService.embedText).not.toHaveBeenCalled();
     });
@@ -171,9 +182,12 @@ describe('RetrievalService', () => {
         },
       ]);
 
-      const result = await service.retrieve({
-        query: '  What is RAG?  ',
-      });
+      const result = await service.retrieve(
+        {
+          query: '  What is RAG?  ',
+        },
+        USER_ID,
+      );
 
       expect(embeddingService.embedText).toHaveBeenCalledWith('What is RAG?');
 
@@ -186,11 +200,13 @@ describe('RetrievalService', () => {
 
       expect(sql).toContain('c.embedding <=> $1::vector');
       expect(sql).toContain('c.embedding IS NOT NULL');
+      expect(sql).toContain('d.user_id = $4');
       expect(sql).toContain('websearch_to_tsquery');
       expect(params).toEqual([
         `[${vector.join(',')}]`,
         DocumentStatus.COMPLETED,
         'What is RAG?',
+        USER_ID,
         20,
         DEFAULT_TOP_K,
       ]);
@@ -242,29 +258,33 @@ describe('RetrievalService', () => {
       embeddingService.embedText.mockResolvedValueOnce(vector);
       chunkRepository.query.mockResolvedValueOnce([]);
 
-      const result = await service.retrieve({
-        query: 'pgvector index',
-        topK: 8,
-        documentId: DOC_ID,
-        minScore: 0.5,
-      });
-
+      const result = await service.retrieve(
+        {
+          query: 'pgvector index',
+          topK: 8,
+          documentId: DOC_ID,
+          minScore: 0.5,
+        },
+        USER_ID,
+      );
 
       const [sql, params] = chunkRepository.query.mock.calls[0] as [
         string,
         Array<string | number>,
       ];
 
-      expect(sql).toContain('c.document_id = $4');
+      expect(sql).toContain('d.user_id = $4');
+      expect(sql).toContain('c.document_id = $5');
       expect(sql).toContain(
-        '(1 - (c.embedding <=> $1::vector)) >= $5',
+        '(1 - (c.embedding <=> $1::vector)) >= $6',
       );
-      expect(sql).toContain('LIMIT $7');
+      expect(sql).toContain('LIMIT $8');
 
       expect(params).toEqual([
         `[${vector.join(',')}]`,
         DocumentStatus.COMPLETED,
         'pgvector index',
+        USER_ID,
         DOC_ID,
         0.5,
         32,
@@ -279,7 +299,7 @@ describe('RetrievalService', () => {
       embeddingService.embedText.mockResolvedValueOnce(makeVector(1, 512));
 
       await expect(
-        service.retrieve({ query: 'dimension check' }),
+        service.retrieve({ query: 'dimension check' }, USER_ID),
       ).rejects.toThrow(InternalServerErrorException);
 
       expect(chunkRepository.query).not.toHaveBeenCalled();
