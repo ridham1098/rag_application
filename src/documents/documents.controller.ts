@@ -77,55 +77,36 @@ export class DocumentsController {
   }
 
   @Get()
-  findAll(
-    @CurrentUser() user: AuthenticatedUser,
-  ): Promise<Document[]> {
-    return this.documentsService.findAll(user.userId);
+  findAll(): Promise<Document[]> {
+    return this.documentsService.findAll();
   }
 
   @Get(':id/chunks')
   findChunks(
     @Param('id', ParseUUIDPipe) id: string,
-    @CurrentUser() user: AuthenticatedUser,
   ): Promise<Chunk[]> {
-    return this.documentsService.findChunks(
-      id,
-      user.userId,
-    );
+    return this.documentsService.findChunks(id);
   }
 
   @Get(':id')
   findOne(
     @Param('id', ParseUUIDPipe) id: string,
-    @CurrentUser() user: AuthenticatedUser,
   ): Promise<Document> {
-    return this.documentsService.findOne(
-      id,
-      user.userId,
-    );
+    return this.documentsService.findOne(id);
   }
 
   @Patch(':id/status')
   updateStatus(
     @Param('id', ParseUUIDPipe) id: string,
     @Body('status') status: DocumentStatus,
-    @CurrentUser() user: AuthenticatedUser,
   ): Promise<Document> {
-    return this.documentsService.updateStatus(
-      id,
-      status,
-      user.userId,
-    );
+    return this.documentsService.updateStatus(id, status);
   }
 
   @Delete(':id')
   remove(
     @Param('id', ParseUUIDPipe) id: string,
-    @CurrentUser() user: AuthenticatedUser,
   ): Promise<{ deleted: true; id: string }> {
-    return this.documentsService.remove(
-      id,
-      user.userId,
-    );
+    return this.documentsService.remove(id);
   }
 }

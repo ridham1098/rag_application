@@ -3,12 +3,17 @@ import {
   BadRequestException,
   Injectable,
   InternalServerErrorException,
+  Logger,
   NotFoundException,
+  Optional,
   UnauthorizedException,
 } from '@nestjs/common';
+import { ConfigService } from '@nestjs/config';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
 import {
+  DEFAULT_JINA_BASE_URL,
+  DEFAULT_JINA_TIMEOUT_MS,
   EMBEDDING_DIMENSIONS,
   EmbeddingService,
 } from '../embedding/embedding.service';
@@ -24,6 +29,19 @@ export const MAX_TOP_K = 50;
 export const RRF_K = 60;
 export const MIN_HYBRID_CANDIDATES = 20;
 export const MAX_HYBRID_CANDIDATES = 100;
+export const JINA_RERANK_MODEL = 'jina-reranker-v2-base-multilingual';
+export const MAX_RERANK_CANDIDATES = 25;
+
+interface JinaRerankResultItem {
+  index: number;
+  relevance_score: number;
+}
+
+interface JinaRerankResponse {
+  results?: JinaRerankResultItem[];
+  detail?: string;
+  error?: { message?: string };
+}
 
 const UUID_PATTERN =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
@@ -46,12 +64,16 @@ interface RetrievalQueryRow {
 
 @Injectable()
 export class RetrievalService {
+  private readonly logger = new Logger(RetrievalService.name);
+
   constructor(
     @InjectRepository(Chunk)
     private readonly chunkRepository: Repository<Chunk>,
     @InjectRepository(Document)
     private readonly documentRepository: Repository<Document>,
     private readonly embeddingService: EmbeddingService,
+    @Optional()
+    private readonly configService?: ConfigService,
   ) { }
 
   private validateUserId(userId: string): string {
@@ -67,13 +89,14 @@ export class RetrievalService {
   /**
    * Performs hybrid retrieval combining pgvector cosine similarity
    * and PostgreSQL full-text search using Reciprocal Rank Fusion.
-   * Results are always restricted to the authenticated user.
+   * When userId is provided, results are scoped to that user; otherwise shared across all completed documents.
    */
   async retrieve(
     dto: RetrievDto,
-    userId: string,
+    userId?: string,
   ): Promise<RetrievalResult> {
-    const authenticatedUserId = this.validateUserId(userId);
+    const authenticatedUserId =
+      userId !== undefined ? this.validateUserId(userId) : undefined;
 
     if (
       !dto ||
@@ -90,14 +113,18 @@ export class RetrievalService {
     const documentId = this.validateOptionalUuid(dto.documentId);
     const minScore = this.resolveMinScore(dto.minScore);
 
-    // Verify that a requested document belongs to this user.
     if (documentId) {
       const document = await this.documentRepository.findOne({
-        where: {
-          id: documentId,
-          userId: authenticatedUserId,
-          status: DocumentStatus.COMPLETED,
-        },
+        where: authenticatedUserId !== undefined
+          ? {
+              id: documentId,
+              userId: authenticatedUserId,
+              status: DocumentStatus.COMPLETED,
+            }
+          : {
+              id: documentId,
+              status: DocumentStatus.COMPLETED,
+            },
       });
 
       if (!document) {
@@ -119,14 +146,17 @@ export class RetrievalService {
       vectorLiteral,
       DocumentStatus.COMPLETED,
       query,
-      authenticatedUserId,
     ];
 
     const whereClauses: string[] = [
       'c.embedding IS NOT NULL',
       'd.status = $2',
-      'd.user_id = $4',
     ];
+
+    if (authenticatedUserId !== undefined) {
+      params.push(authenticatedUserId);
+      whereClauses.push(`d.user_id = $${params.length}`);
+    }
 
     if (documentId) {
       params.push(documentId);
@@ -143,11 +173,28 @@ export class RetrievalService {
     params.push(candidateLimit);
     const candidateLimitParamIndex = params.length;
 
-    params.push(topK);
+    const jinaApiKey = this.configService?.get<string>('JINA_API_KEY')?.trim();
+    const sqlLimit =
+      jinaApiKey && jinaApiKey.length > 0
+        ? Math.min(Math.max(topK * 4, MIN_HYBRID_CANDIDATES), MAX_RERANK_CANDIDATES)
+        : topK;
+
+    params.push(sqlLimit);
     const limitParamIndex = params.length;
 
     const sql = `
-      WITH base_chunks AS (
+      WITH query_ts AS (
+        SELECT NULLIF(
+          regexp_replace(
+            plainto_tsquery('english', $3)::text,
+            ' & ',
+            ' | ',
+            'g'
+          ),
+          ''
+        )::tsquery AS q
+      ),
+      base_chunks AS (
         SELECT
           c.id AS "chunkId",
           c.document_id AS "documentId",
@@ -160,9 +207,12 @@ export class RetrievalService {
           d.mime_type AS "mimeType",
           (c.embedding <=> $1::vector) AS "distance",
           (1 - (c.embedding <=> $1::vector)) AS "score",
-          ts_rank_cd(
-            to_tsvector('english', c.content),
-            websearch_to_tsquery('english', $3)
+          COALESCE(
+            ts_rank_cd(
+              to_tsvector('english', c.content),
+              (SELECT q FROM query_ts)
+            ),
+            0.0
           ) AS "keywordScore"
         FROM chunks c
         INNER JOIN documents d ON d.id = c.document_id
@@ -185,8 +235,8 @@ export class RetrievalService {
             ORDER BY "keywordScore" DESC, "distance" ASC
           ) AS keyword_rank
         FROM base_chunks
-        WHERE to_tsvector('english', "content")
-          @@ websearch_to_tsquery('english', $3)
+        WHERE (SELECT q FROM query_ts) IS NOT NULL
+          AND to_tsvector('english', "content") @@ (SELECT q FROM query_ts)
         ORDER BY "keywordScore" DESC, "distance" ASC
         LIMIT $${candidateLimitParamIndex}
       ),
@@ -195,7 +245,7 @@ export class RetrievalService {
           COALESCE(v."chunkId", k."chunkId") AS "chunkId",
           (
             COALESCE(
-              1.0 / (${RRF_K} + v.vector_rank),
+              1.5 / (${RRF_K} + v.vector_rank),
               0.0
             ) +
             COALESCE(
@@ -236,7 +286,7 @@ export class RetrievalService {
       params,
     )) as RetrievalQueryRow[];
 
-    const chunks: RetrievedChunk[] = rows.map((row, index) => ({
+    let chunks: RetrievedChunk[] = rows.map((row, index) => ({
       chunkId: row.chunkId,
       documentId: row.documentId,
       chunkIndex: Number(row.chunkIndex),
@@ -261,12 +311,111 @@ export class RetrievalService {
       citationNumber: index + 1,
     }));
 
+    if (jinaApiKey && chunks.length > 1) {
+      chunks = await this.rerankWithJina(query, chunks, topK, jinaApiKey);
+    } else if (chunks.length > topK) {
+      chunks = chunks.slice(0, topK);
+    }
+
+    const scoreSummary =
+      chunks.length === 0
+        ? 'none'
+        : chunks
+            .map(
+              (chunk) =>
+                `[${chunk.citationNumber}] ${chunk.filename}#${chunk.chunkIndex}(p${chunk.pageNumber ?? '?'}) score=${chunk.score.toFixed(4)}` +
+                (chunk.keywordScore !== undefined
+                  ? ` kw=${chunk.keywordScore.toFixed(4)}`
+                  : '') +
+                (chunk.rrfScore !== undefined
+                  ? ` rrf=${chunk.rrfScore.toFixed(4)}`
+                  : ''),
+            )
+            .join(' | ');
+
+    this.logger.log(
+      `Retrieval query="${query}" minScore=${minScore ?? 'none'} totalFound=${chunks.length} scores=[${scoreSummary}]`,
+    );
+
     return {
       query,
       topK,
       totalFound: chunks.length,
       chunks,
     };
+  }
+
+  private async rerankWithJina(
+    query: string,
+    chunks: RetrievedChunk[],
+    topK: number,
+    apiKey: string,
+  ): Promise<RetrievedChunk[]> {
+    const rawBaseUrl =
+      this.configService?.get<string>('JINA_BASE_URL')?.trim() ||
+      DEFAULT_JINA_BASE_URL;
+    const baseUrl = rawBaseUrl.replace(/\/+$/, '');
+    const model =
+      this.configService?.get<string>('JINA_RERANK_MODEL')?.trim() ||
+      JINA_RERANK_MODEL;
+
+    try {
+      const response = await fetch(`${baseUrl}/rerank`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${apiKey}`,
+        },
+        body: JSON.stringify({
+          model,
+          query,
+          top_n: Math.min(topK, chunks.length),
+          return_documents: false,
+          documents: chunks.map((chunk) => chunk.content),
+        }),
+        signal: AbortSignal.timeout(DEFAULT_JINA_TIMEOUT_MS),
+      });
+
+      if (!response.ok) {
+        this.logger.warn(
+          `Jina Rerank API returned HTTP ${response.status}; falling back to hybrid RRF ranking.`,
+        );
+        return chunks.slice(0, topK);
+      }
+
+      const payload = (await response.json()) as JinaRerankResponse;
+      if (!Array.isArray(payload.results) || payload.results.length === 0) {
+        return chunks.slice(0, topK);
+      }
+
+      const reranked: RetrievedChunk[] = [];
+      const seenIndices = new Set<number>();
+
+      for (const item of payload.results) {
+        if (
+          typeof item.index !== 'number' ||
+          item.index < 0 ||
+          item.index >= chunks.length ||
+          seenIndices.has(item.index)
+        ) {
+          continue;
+        }
+        seenIndices.add(item.index);
+        reranked.push({
+          ...chunks[item.index],
+          citationNumber: reranked.length + 1,
+        });
+        if (reranked.length >= topK) break;
+      }
+
+      return reranked.length > 0 ? reranked : chunks.slice(0, topK);
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      this.logger.warn(
+        `Jina Rerank failed (${message}); falling back to hybrid RRF ranking.`,
+      );
+      return chunks.slice(0, topK);
+    }
   }
 
   private resolveTopK(topK?: number): number {
@@ -308,22 +457,29 @@ export class RetrievalService {
   }
 
   private resolveMinScore(minScore?: number): number | undefined {
-    if (minScore === undefined) {
+    const rawValue =
+      minScore !== undefined
+        ? minScore
+        : this.configService?.get<string | number>('RETRIEVAL_MIN_SCORE');
+
+    if (
+      rawValue === undefined ||
+      rawValue === null ||
+      (typeof rawValue === 'string' && rawValue.trim().length === 0)
+    ) {
       return undefined;
     }
 
-    if (
-      typeof minScore !== 'number' ||
-      !Number.isFinite(minScore) ||
-      minScore < -1 ||
-      minScore > 1
-    ) {
+    const parsed =
+      typeof rawValue === 'number' ? rawValue : Number(rawValue.trim());
+
+    if (!Number.isFinite(parsed) || parsed < -1 || parsed > 1) {
       throw new BadRequestException(
         'minScore must be a finite number between -1 and 1.',
       );
     }
 
-    return minScore;
+    return parsed;
   }
 
   private formatVectorLiteral(vector: readonly number[]): string {

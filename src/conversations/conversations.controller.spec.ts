@@ -7,6 +7,8 @@ const CONV_ID = '11111111-1111-4111-8111-111111111111';
 const AUTH_USER: AuthenticatedUser = {
   userId: '22222222-2222-4222-8222-222222222222',
   email: 'user@example.com',
+  role: 'employee',
+  mustChangePassword: false,
 };
 
 describe('ConversationsController', () => {

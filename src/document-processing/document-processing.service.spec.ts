@@ -345,4 +345,54 @@ describe('DocumentProcessingService', () => {
       ).rejects.toThrow(BadRequestException);
     });
   });
+
+  describe('PDF repeated header/footer removal', () => {
+    it('strips repeated headers and footers across pages while keeping pageNumber', async () => {
+      const destroyMock = jest.fn().mockResolvedValue(undefined);
+      const getTextMock = jest.fn().mockResolvedValue({
+        pages: [
+          {
+            num: 1,
+            text: 'Acme Corp | Confidential Policy\nSection 1: Overview\nPage 1 of 4',
+          },
+          {
+            num: 2,
+            text: 'Acme Corp | Confidential Policy\nSection 2: Leave Policy\nPage 2 of 4',
+          },
+          {
+            num: 3,
+            text: 'Acme Corp | Confidential Policy\nSection 3: Security\nPage 3 of 4',
+          },
+          {
+            num: 4,
+            text: 'Acme Corp | Confidential Policy\nSection 4: Conduct\nPage 4 of 4',
+          },
+        ],
+        text: '',
+      });
+      (PDFParse as unknown as jest.Mock).mockImplementation(() => ({
+        getText: getTextMock,
+        destroy: destroyMock,
+      }));
+
+      const result = await service.extractText({
+        originalname: 'policy.pdf',
+        mimetype: 'application/pdf',
+        size: 128,
+        buffer: Buffer.from('%PDF-1.4 sample'),
+      });
+
+      expect(result.pages).toHaveLength(4);
+      expect(result.pages?.[0]).toEqual({
+        pageNumber: 1,
+        text: 'Section 1: Overview',
+      });
+      expect(result.pages?.[2]).toEqual({
+        pageNumber: 3,
+        text: 'Section 3: Security',
+      });
+      expect(result.text).not.toContain('Acme Corp | Confidential Policy');
+      expect(result.text).not.toContain('Page 1 of 4');
+    });
+  });
 });

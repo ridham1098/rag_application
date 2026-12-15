@@ -1,7 +1,10 @@
 
 import {
+    BadRequestException,
     ConflictException,
+    ForbiddenException,
     Injectable,
+    NotFoundException,
     UnauthorizedException,
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
@@ -9,9 +12,18 @@ import { JwtService } from '@nestjs/jwt';
 import { Repository } from 'typeorm';
 import * as bcrypt from 'bcrypt';
 
-import { User } from '../entities';
+import { User, type UserRole } from '../entities';
+import { ChangePasswordDto } from './dto/change-password.dto';
+import { CreateUserDto } from './dto/create-user.dto';
 import { RegisterDto } from './dto/register.dto';
 import { LoginDto } from './dto/login.dto';
+import { type AuthenticatedUser } from './strategies/jwt.strategy';
+
+const VALID_USER_ROLES: readonly UserRole[] = [
+    'super_admin',
+    'admin',
+    'employee',
+];
 
 @Injectable()
 export class AuthService {
@@ -33,10 +45,13 @@ export class AuthService {
         }
 
         const passwordHash = await bcrypt.hash(dto.password, 12);
+        const role = this.resolveRoleForNewUser(email);
 
         const user = this.userRepository.create({
             email,
             passwordHash,
+            role,
+            mustChangePassword: false,
         });
 
         const savedUser = await this.userRepository.save(user);
@@ -46,6 +61,8 @@ export class AuthService {
             user: {
                 id: savedUser.id,
                 email: savedUser.email,
+                role: this.resolveEffectiveRole(savedUser),
+                mustChangePassword: Boolean(savedUser.mustChangePassword),
             },
         };
     }
@@ -72,9 +89,12 @@ export class AuthService {
             throw new UnauthorizedException('Invalid email or password');
         }
 
+        const effectiveRole = this.resolveEffectiveRole(user);
+
         const payload = {
             sub: user.id,
             email: user.email,
+            role: effectiveRole,
         };
 
         const accessToken = await this.jwtService.signAsync(payload);
@@ -86,7 +106,208 @@ export class AuthService {
             user: {
                 id: user.id,
                 email: user.email,
+                role: effectiveRole,
+                mustChangePassword: Boolean(user.mustChangePassword),
             },
         };
+    }
+
+    async changePassword(userId: string, dto: ChangePasswordDto) {
+        if (!dto.newPassword || dto.newPassword.length < 8) {
+            throw new BadRequestException(
+                'New password must be at least 8 characters long.',
+            );
+        }
+
+        const user = await this.userRepository
+            .createQueryBuilder('user')
+            .addSelect('user.passwordHash')
+            .where('user.id = :id', { id: userId })
+            .getOne();
+
+        if (!user) {
+            throw new UnauthorizedException('User not found.');
+        }
+
+        const currentMatches = await bcrypt.compare(
+            dto.currentPassword,
+            user.passwordHash,
+        );
+
+        if (!currentMatches) {
+            throw new UnauthorizedException('Current password is incorrect.');
+        }
+
+        const reusingCurrent = await bcrypt.compare(
+            dto.newPassword,
+            user.passwordHash,
+        );
+
+        if (reusingCurrent) {
+            throw new BadRequestException(
+                'New password must be different from your current password.',
+            );
+        }
+
+        user.passwordHash = await bcrypt.hash(dto.newPassword, 12);
+        user.mustChangePassword = false;
+        const saved = await this.userRepository.save(user);
+
+        return {
+            message: 'Password updated successfully',
+            user: {
+                id: saved.id,
+                email: saved.email,
+                role: this.resolveEffectiveRole(saved),
+                mustChangePassword: false,
+            },
+        };
+    }
+
+    async createUser(dto: CreateUserDto, currentUser: AuthenticatedUser) {
+        this.assertSuperAdmin(currentUser);
+
+        const email = dto.email.trim().toLowerCase();
+        const existingUser = await this.userRepository.findOne({
+            where: { email },
+        });
+
+        if (existingUser) {
+            throw new ConflictException('Email already registered');
+        }
+
+        const role: UserRole =
+            email === this.getSuperAdminEmail()
+                ? 'super_admin'
+                : (dto.role ?? 'employee');
+
+        const passwordHash = await bcrypt.hash(dto.password, 12);
+
+        const user = this.userRepository.create({
+            email,
+            passwordHash,
+            role,
+            mustChangePassword: true,
+        });
+
+        const saved = await this.userRepository.save(user);
+
+        return {
+            id: saved.id,
+            email: saved.email,
+            role: this.resolveEffectiveRole(saved),
+            mustChangePassword: Boolean(saved.mustChangePassword),
+            createdAt: saved.createdAt,
+        };
+    }
+
+    async removeUser(targetUserId: string, currentUser: AuthenticatedUser) {
+        this.assertSuperAdmin(currentUser);
+
+        if (targetUserId === currentUser.userId) {
+            throw new BadRequestException('Cannot delete your own account.');
+        }
+
+        const user = await this.userRepository.findOne({
+            where: { id: targetUserId },
+        });
+
+        if (!user) {
+            throw new NotFoundException(`User "${targetUserId}" not found.`);
+        }
+
+        if (user.email.trim().toLowerCase() === this.getSuperAdminEmail()) {
+            throw new BadRequestException(
+                'Primary Super Admin cannot be deleted.',
+            );
+        }
+
+        await this.userRepository.delete({ id: targetUserId });
+        return { deleted: true, id: targetUserId };
+    }
+
+    async listUsers(currentUser: AuthenticatedUser) {
+        this.assertSuperAdmin(currentUser);
+
+        const users = await this.userRepository.find({
+            order: { createdAt: 'ASC' },
+        });
+
+        return users.map((user) => ({
+            id: user.id,
+            email: user.email,
+            role: this.resolveEffectiveRole(user),
+            mustChangePassword: Boolean(user.mustChangePassword),
+            createdAt: user.createdAt,
+        }));
+    }
+
+    async updateUserRole(
+        targetUserId: string,
+        role: UserRole,
+        currentUser: AuthenticatedUser,
+    ) {
+        this.assertSuperAdmin(currentUser);
+
+        if (!VALID_USER_ROLES.includes(role)) {
+            throw new BadRequestException(
+                'role must be one of super_admin, admin, or employee.',
+            );
+        }
+
+        const user = await this.userRepository.findOne({
+            where: { id: targetUserId },
+        });
+
+        if (!user) {
+            throw new NotFoundException(`User "${targetUserId}" not found.`);
+        }
+
+        if (
+            user.email.trim().toLowerCase() === this.getSuperAdminEmail() &&
+            role !== 'super_admin'
+        ) {
+            throw new BadRequestException(
+                'Primary Super Admin role cannot be downgraded.',
+            );
+        }
+
+        user.role = role;
+        const saved = await this.userRepository.save(user);
+
+        return {
+            id: saved.id,
+            email: saved.email,
+            role: this.resolveEffectiveRole(saved),
+        };
+    }
+
+    private getSuperAdminEmail(): string {
+        return (process.env.SUPER_ADMIN_EMAIL || 'superadmin@ragapp.com')
+            .trim()
+            .toLowerCase();
+    }
+
+    private resolveRoleForNewUser(email: string): UserRole {
+        return email === this.getSuperAdminEmail() ? 'super_admin' : 'employee';
+    }
+
+    private resolveEffectiveRole(user: Pick<User, 'email' | 'role'>): UserRole {
+        if (user.email.trim().toLowerCase() === this.getSuperAdminEmail()) {
+            return 'super_admin';
+        }
+        return user.role ?? 'employee';
+    }
+
+    private assertSuperAdmin(currentUser: AuthenticatedUser): void {
+        const effectiveRole = this.resolveEffectiveRole({
+            email: currentUser.email,
+            role: currentUser.role,
+        });
+        if (effectiveRole !== 'super_admin') {
+            throw new ForbiddenException(
+                'Only Super Admin can manage users and roles.',
+            );
+        }
     }
 }

@@ -7,17 +7,20 @@ import {
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
+
 import {
   Conversation,
   Message,
   MessageSource,
 } from '../entities';
+
 import {
   type ChatHistoryMessage,
   GenerationService,
   type GenerationSource,
   type GenerationUsage,
 } from '../generation/generation.service';
+
 import { type CreateConversationDto } from './dto/create-conversation.dto';
 import { type SendMessageDto } from './dto/send-message.dto';
 
@@ -63,9 +66,6 @@ export class ConversationsService {
     }
   }
 
-  /**
-   * Creates a conversation for the authenticated user.
-   */
   async create(
     dto: CreateConversationDto = {},
     userId: string,
@@ -85,9 +85,6 @@ export class ConversationsService {
     return this.conversationRepository.save(conversation);
   }
 
-  /**
-   * Returns only the authenticated user's conversations.
-   */
   async findAll(userId: string): Promise<Conversation[]> {
     this.validateUserId(userId);
 
@@ -97,9 +94,6 @@ export class ConversationsService {
     });
   }
 
-  /**
-   * Fetches a conversation only if it belongs to the user.
-   */
   async findOne(
     id: string,
     userId: string,
@@ -118,8 +112,17 @@ export class ConversationsService {
 
     const messages = await this.messageRepository.find({
       where: { conversationId: conversation.id },
-      relations: { sources: true },
-      order: { createdAt: 'ASC', id: 'ASC' },
+      relations: {
+        sources: {
+          chunk: {
+            document: true,
+          },
+        },
+      },
+      order: {
+        createdAt: 'ASC',
+        id: 'ASC',
+      },
     });
 
     for (const message of messages) {
@@ -133,9 +136,6 @@ export class ConversationsService {
     return Object.assign(conversation, { messages });
   }
 
-  /**
-   * Sends a message only inside the authenticated user's conversation.
-   */
   async sendMessage(
     conversationId: string,
     dto: SendMessageDto,
@@ -170,7 +170,10 @@ export class ConversationsService {
 
     const priorMessages = await this.messageRepository.find({
       where: { conversationId: conversation.id },
-      order: { createdAt: 'ASC', id: 'ASC' },
+      order: {
+        createdAt: 'ASC',
+        id: 'ASC',
+      },
     });
 
     const history: ChatHistoryMessage[] = priorMessages
@@ -186,7 +189,6 @@ export class ConversationsService {
         content: msg.content,
       }));
 
-    // Always pass authenticated user's ID to generation.
     const generated = await this.generationService.generateAnswer({
       query,
       userId,
@@ -256,13 +258,12 @@ export class ConversationsService {
     };
   }
 
-  /**
-   * Deletes only the authenticated user's conversation.
-   */
   async remove(
     id: string,
     userId: string,
   ): Promise<{ deleted: true; id: string }> {
+    this.validateUserId(userId);
+
     const conversation = await this.conversationRepository.findOne({
       where: { id, userId },
     });

@@ -28,13 +28,13 @@ const UUID_PATTERN =
 export interface FindPendingChunksOptions {
   documentId?: string;
   limit?: number;
-  userId: string;
+  userId?: string;
 }
 
 export interface ProcessPendingEmbeddingsOptions {
   documentId?: string;
   limit?: number;
-  userId: string;
+  userId?: string;
 }
 
 export interface EmbeddedChunkSummary {
@@ -90,17 +90,17 @@ export class EmbeddingService {
   }
 
   async findPendingChunks(
-    options: FindPendingChunksOptions,
+    options: FindPendingChunksOptions = {},
   ): Promise<Chunk[]> {
-    const userId = this.validateUserId(options.userId);
+    const userId =
+      options.userId !== undefined
+        ? this.validateUserId(options.userId)
+        : undefined;
     const documentId = this.validateOptionalDocumentId(options.documentId);
     const limit = this.resolveLimit(options.limit);
 
-    const userFilter = {
-      document: {
-        userId,
-      },
-    };
+    const userFilter =
+      userId !== undefined ? { document: { userId } } : {};
 
     return this.chunkRepository.find({
       where: documentId
@@ -139,18 +139,18 @@ export class EmbeddingService {
    * saves them in PostgreSQL and completes fully embedded documents.
    */
   async processPendingChunks(
-    options: ProcessPendingEmbeddingsOptions,
+    options: ProcessPendingEmbeddingsOptions = {},
   ): Promise<ProcessPendingEmbeddingsResult> {
-    const userId = this.validateUserId(options.userId);
+    const userId =
+      options.userId !== undefined
+        ? this.validateUserId(options.userId)
+        : undefined;
     const documentId = this.validateOptionalDocumentId(options.documentId);
     const limit = this.resolveLimit(options.limit);
 
     if (documentId) {
       const document = await this.documentRepository.findOne({
-        where: {
-          id: documentId,
-          userId,
-        },
+        where: userId !== undefined ? { id: documentId, userId } : { id: documentId },
       });
 
       if (!document) {
@@ -350,9 +350,11 @@ export class EmbeddingService {
 
   private async markCompletedDocuments(
     documentIds: readonly string[],
-    userId: string,
+    userId?: string,
   ): Promise<string[]> {
     const completedDocumentIds: string[] = [];
+    const userFilter =
+      userId !== undefined ? { document: { userId } } : {};
 
     for (const documentId of documentIds) {
       const remainingPending = await this.chunkRepository.count({
@@ -360,22 +362,19 @@ export class EmbeddingService {
           {
             documentId,
             embeddingModel: PENDING_EMBEDDING_MODEL,
-            document: { userId },
+            ...userFilter,
           },
           {
             documentId,
             embedding: IsNull(),
-            document: { userId },
+            ...userFilter,
           },
         ],
       });
 
       if (remainingPending === 0) {
         await this.documentRepository.update(
-          {
-            id: documentId,
-            userId,
-          },
+          userId !== undefined ? { id: documentId, userId } : { id: documentId },
           {
             status: DocumentStatus.COMPLETED,
           },

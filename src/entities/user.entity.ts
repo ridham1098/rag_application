@@ -7,6 +7,8 @@ import {
     UpdateDateColumn,
 } from 'typeorm';
 
+export type UserRole = 'super_admin' | 'admin' | 'employee';
+
 @Entity({ name: 'users' })
 export class User {
     @PrimaryGeneratedColumn('uuid')
@@ -18,6 +20,20 @@ export class User {
         unique: true,
     })
     email: string;
+
+    @Column({
+        type: 'varchar',
+        length: 32,
+        default: 'employee',
+    })
+    role: UserRole;
+
+    @Column({
+        name: 'must_change_password',
+        type: 'boolean',
+        default: false,
+    })
+    mustChangePassword: boolean;
 
     @Column({
         name: 'password_hash',

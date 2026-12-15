@@ -220,7 +220,7 @@ export class DocumentProcessingService {
     const parser = new PDFParse({ data: buffer });
     try {
       const result = await parser.getText();
-      const pages = Array.isArray(result.pages)
+      const rawPages = Array.isArray(result.pages)
         ? result.pages
             .map((page) => ({
               pageNumber: page.num,
@@ -229,8 +229,17 @@ export class DocumentProcessingService {
             .filter((page) => page.text.length > 0)
         : undefined;
 
+      const pages = rawPages
+        ? this.stripRepeatedHeadersAndFooters(rawPages)
+        : undefined;
+
+      const text =
+        pages && pages.length > 0
+          ? pages.map((page) => page.text).join('\n\n')
+          : (result.text ?? '');
+
       return {
-        text: result.text ?? '',
+        text,
         pageCount: result.total,
         ...(pages && pages.length > 0 ? { pages } : {}),
       };
@@ -319,6 +328,116 @@ export class DocumentProcessingService {
         'Failed to parse CSV file due to an internal error.',
       );
     }
+  }
+
+  private stripRepeatedHeadersAndFooters(
+    pages: ExtractedPageText[],
+  ): ExtractedPageText[] {
+    if (pages.length < 3) {
+      return pages;
+    }
+
+    const minOccurrences = Math.max(3, Math.ceil(pages.length * 0.5));
+    const headerCounts = new Map<string, number>();
+    const footerCounts = new Map<string, number>();
+
+    const pageLinesList = pages.map((page) =>
+      page.text
+        .split('\n')
+        .map((line) => line.trim())
+        .filter((line) => line.length > 0),
+    );
+
+    for (const lines of pageLinesList) {
+      const topKeys = new Set(
+        lines
+          .slice(0, 2)
+          .map((line) => this.normalizeHeaderFooterKey(line))
+          .filter((key): key is string => key !== null),
+      );
+      for (const key of topKeys) {
+        headerCounts.set(key, (headerCounts.get(key) ?? 0) + 1);
+      }
+
+      const bottomKeys = new Set(
+        lines
+          .slice(-2)
+          .map((line) => this.normalizeHeaderFooterKey(line))
+          .filter((key): key is string => key !== null),
+      );
+      for (const key of bottomKeys) {
+        footerCounts.set(key, (footerCounts.get(key) ?? 0) + 1);
+      }
+    }
+
+    const repeatedHeaders = new Set(
+      [...headerCounts.entries()]
+        .filter(([, count]) => count >= minOccurrences)
+        .map(([key]) => key),
+    );
+    const repeatedFooters = new Set(
+      [...footerCounts.entries()]
+        .filter(([, count]) => count >= minOccurrences)
+        .map(([key]) => key),
+    );
+
+    if (repeatedHeaders.size === 0 && repeatedFooters.size === 0) {
+      return pages;
+    }
+
+    return pages
+      .map((page, idx) => {
+        const lines = [...pageLinesList[idx]];
+
+        let removedTop = 0;
+        while (lines.length > 0 && removedTop < 2) {
+          const key = this.normalizeHeaderFooterKey(lines[0]);
+          if (key && repeatedHeaders.has(key)) {
+            lines.shift();
+            removedTop += 1;
+          } else {
+            break;
+          }
+        }
+
+        let removedBottom = 0;
+        while (lines.length > 0 && removedBottom < 2) {
+          const key = this.normalizeHeaderFooterKey(lines[lines.length - 1]);
+          if (key && repeatedFooters.has(key)) {
+            lines.pop();
+            removedBottom += 1;
+          } else {
+            break;
+          }
+        }
+
+        return {
+          pageNumber: page.pageNumber,
+          text: this.normalizeText(lines.join('\n')),
+        };
+      })
+      .filter((page) => page.text.length > 0);
+  }
+
+  private normalizeHeaderFooterKey(line: string): string | null {
+    const trimmed = line.trim();
+    if (trimmed.length === 0 || trimmed.length > 140) {
+      return null;
+    }
+
+    const normalized = trimmed
+      .toLowerCase()
+      .replace(/\bpage\s+\d+(\s+of\s+\d+)?\b/gi, 'page #')
+      .replace(/\b\d+\s*\/\s*\d+\b/g, '#/#')
+      .replace(/\b\d+\b/g, '#')
+      .replace(/\s+/g, ' ')
+      .trim();
+
+    if (normalized === '#' || normalized === '#/#') {
+      return normalized;
+    }
+
+    return normalized.length >= 3 ? normalized : null;
   }
 
   private normalizeText(text: string): string {

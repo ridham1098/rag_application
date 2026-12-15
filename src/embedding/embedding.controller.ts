@@ -11,9 +11,7 @@ import {
   UseGuards,
 } from '@nestjs/common';
 
-import { CurrentUser } from '../auth/decorators/current-user.decorator';
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
-import { type AuthenticatedUser } from '../auth/strategies/jwt.strategy';
 import { Chunk } from '../entities';
 
 import {
@@ -40,7 +38,6 @@ export class EmbeddingController {
 
   @Get('pending')
   async getPendingChunks(
-    @CurrentUser() user: AuthenticatedUser,
     @Query('documentId', new ParseUUIDPipe({ optional: true }))
     documentId?: string,
     @Query('limit', new ParseIntPipe({ optional: true }))
@@ -49,7 +46,6 @@ export class EmbeddingController {
     const chunks = await this.embeddingService.findPendingChunks({
       documentId,
       limit,
-      userId: user.userId,
     });
 
     return {
@@ -60,7 +56,6 @@ export class EmbeddingController {
 
   @Post('process')
   processPending(
-    @CurrentUser() user: AuthenticatedUser,
     @Body() body?: ProcessPendingDto,
     @Query('documentId', new ParseUUIDPipe({ optional: true }))
     queryDocumentId?: string,
@@ -70,14 +65,12 @@ export class EmbeddingController {
     return this.embeddingService.processPendingChunks({
       documentId: body?.documentId ?? queryDocumentId,
       limit: body?.limit ?? queryLimit,
-      userId: user.userId,
     });
   }
 
   @Post('documents/:documentId')
   processDocumentPending(
     @Param('documentId', ParseUUIDPipe) documentId: string,
-    @CurrentUser() user: AuthenticatedUser,
     @Body() body?: ProcessDocumentPendingDto,
     @Query('limit', new ParseIntPipe({ optional: true }))
     queryLimit?: number,
@@ -85,7 +78,6 @@ export class EmbeddingController {
     return this.embeddingService.processPendingChunks({
       documentId,
       limit: body?.limit ?? queryLimit,
-      userId: user.userId,
     });
   }
 }

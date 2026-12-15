@@ -4,16 +4,19 @@ import { PassportStrategy } from '@nestjs/passport';
 import { InjectRepository } from '@nestjs/typeorm';
 import { ExtractJwt, Strategy } from 'passport-jwt';
 import { Repository } from 'typeorm';
-import { User } from '../../entities';
+import { User, type UserRole } from '../../entities';
 
 export interface JwtPayload {
   sub: string;
   email: string;
+  role?: UserRole;
 }
 
 export interface AuthenticatedUser {
   userId: string;
   email: string;
+  role: UserRole;
+  mustChangePassword: boolean;
 }
 
 @Injectable()
@@ -43,9 +46,20 @@ export class JwtStrategy extends PassportStrategy(Strategy) {
       throw new UnauthorizedException('User no longer exists.');
     }
 
+    const superAdminEmail = (
+      process.env.SUPER_ADMIN_EMAIL || 'superadmin@ragapp.com'
+    )
+      .trim()
+      .toLowerCase();
+
     return {
       userId: user.id,
       email: user.email,
+      role:
+        user.email.trim().toLowerCase() === superAdminEmail
+          ? 'super_admin'
+          : (user.role ?? 'employee'),
+      mustChangePassword: Boolean(user.mustChangePassword),
     };
   }
 }

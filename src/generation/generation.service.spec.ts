@@ -153,15 +153,12 @@ describe('GenerationService', () => {
         }),
       ).rejects.toThrow(NotFoundException);
 
-      expect(retrievalService.retrieve).toHaveBeenCalledWith(
-        {
-          query: 'What is RAG?',
-          topK: 5,
-          documentId: DOC_ID,
-          minScore: undefined,
-        },
-        USER_ID,
-      );
+      expect(retrievalService.retrieve).toHaveBeenCalledWith({
+        query: 'What is RAG?',
+        topK: 5,
+        documentId: DOC_ID,
+        minScore: undefined,
+      });
     });
   });
 
@@ -179,15 +176,12 @@ describe('GenerationService', () => {
         sources: [],
       });
 
-      expect(retrievalService.retrieve).toHaveBeenCalledWith(
-        {
-          query: 'What is pgvector?',
-          topK: 5,
-          documentId: undefined,
-          minScore: undefined,
-        },
-        USER_ID,
-      );
+      expect(retrievalService.retrieve).toHaveBeenCalledWith({
+        query: 'What is pgvector?',
+        topK: 5,
+        documentId: undefined,
+        minScore: undefined,
+      });
 
       expect(completionsCreateMock).not.toHaveBeenCalled();
     });
@@ -244,15 +238,12 @@ describe('GenerationService', () => {
         minScore: 0.5,
       });
 
-      expect(retrievalService.retrieve).toHaveBeenCalledWith(
-        {
-          query: 'Does TypeORM support pgvector?',
-          topK: 3,
-          documentId: DOC_ID,
-          minScore: 0.5,
-        },
-        USER_ID,
-      );
+      expect(retrievalService.retrieve).toHaveBeenCalledWith({
+        query: 'Does TypeORM support pgvector?',
+        topK: 3,
+        documentId: DOC_ID,
+        minScore: 0.5,
+      });
 
       expect(completionsCreateMock).toHaveBeenCalledTimes(1);
 
@@ -459,6 +450,126 @@ describe('GenerationService', () => {
           userId: USER_ID,
         }),
       ).rejects.toThrow(BadGatewayException);
+    });
+
+    it('returns only cited sources and remaps citation numbers sequentially', async () => {
+      const chunk1 = makeRetrievedChunk({
+        chunkId: '11111111-1111-4111-8111-111111111111',
+        citationNumber: 1,
+        content: 'Unused chunk content.',
+      });
+      const chunk2 = makeRetrievedChunk({
+        chunkId: '22222222-2222-4222-8222-222222222222',
+        citationNumber: 2,
+        content: 'Second chunk cited first.',
+      });
+      const chunk3 = makeRetrievedChunk({
+        chunkId: '33333333-3333-4333-8333-333333333333',
+        citationNumber: 3,
+        content: 'Third chunk cited second.',
+      });
+
+      retrievalService.retrieve.mockResolvedValueOnce({
+        query: 'Explain citations',
+        topK: 3,
+        totalFound: 3,
+        chunks: [chunk1, chunk2, chunk3],
+      });
+
+      completionsCreateMock.mockResolvedValueOnce({
+        choices: [
+          {
+            message: {
+              content: 'First point [3]. Second point [2]. Repeat [3].',
+            },
+          },
+        ],
+      });
+
+      const result = await service.generateAnswer({
+        query: 'Explain citations',
+        userId: USER_ID,
+        topK: 3,
+      });
+
+      expect(result.answer).toBe('First point [1]. Second point [2]. Repeat [1].');
+      expect(result.sources).toHaveLength(2);
+      expect(result.sources[0]).toMatchObject({
+        citationNumber: 1,
+        chunkId: chunk3.chunkId,
+      });
+      expect(result.sources[1]).toMatchObject({
+        citationNumber: 2,
+        chunkId: chunk2.chunkId,
+      });
+    });
+
+    it('returns no sources and strips citations when answer is not found in documents', async () => {
+      retrievalService.retrieve.mockResolvedValueOnce({
+        query: 'What is the CEO salary?',
+        topK: 2,
+        totalFound: 1,
+        chunks: [makeRetrievedChunk()],
+      });
+
+      completionsCreateMock.mockResolvedValueOnce({
+        choices: [
+          {
+            message: {
+              content: "I'm sorry, but I don't have that information. [1]",
+            },
+          },
+        ],
+      });
+
+      const result = await service.generateAnswer({
+        query: 'What is the CEO salary?',
+        userId: USER_ID,
+      });
+
+      expect(result.answer).toBe("I'm sorry, but I don't have that information.");
+      expect(result.sources).toEqual([]);
+    });
+
+    it('expands grouped citations like [1, 2] into separate [1] [2] citations', async () => {
+      const chunk1 = makeRetrievedChunk({
+        chunkId: '11111111-1111-4111-8111-111111111111',
+        citationNumber: 1,
+        content: 'First chunk.',
+      });
+      const chunk2 = makeRetrievedChunk({
+        chunkId: '22222222-2222-4222-8222-222222222222',
+        citationNumber: 2,
+        content: 'Second chunk.',
+      });
+
+      retrievalService.retrieve.mockResolvedValueOnce({
+        query: 'Explain both',
+        topK: 2,
+        totalFound: 2,
+        chunks: [chunk1, chunk2],
+      });
+
+      completionsCreateMock.mockResolvedValueOnce({
+        choices: [
+          {
+            message: {
+              content: 'Combined fact [1, 2].',
+            },
+          },
+        ],
+      });
+
+      const result = await service.generateAnswer({
+        query: 'Explain both',
+        userId: USER_ID,
+        topK: 2,
+      });
+
+      expect(result.answer).toBe('Combined fact [1] [2].');
+      expect(result.sources).toHaveLength(2);
+      expect(result.sources[0].citationNumber).toBe(1);
+      expect(result.sources[1].citationNumber).toBe(2);
     });
   });
 });

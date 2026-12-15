@@ -58,6 +58,8 @@ describe('JwtStrategy', () => {
     expect(result).toEqual({
       userId: USER_ID,
       email: 'user@example.com',
+      role: 'employee',
+      mustChangePassword: false,
     });
   });
 

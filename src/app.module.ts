@@ -59,6 +59,9 @@ const envValidationSchema = Joi.object({
   JWT_SECRET: Joi.string().min(32).required(),
   JWT_EXPIRES_IN: Joi.string().required(),
 
+  // Retrieval quality threshold (optional)
+  RETRIEVAL_MIN_SCORE: Joi.number().min(-1).max(1).optional(),
+
   // Observe monitoring (optional)
   OBSERVE_APP_KEY: Joi.string().optional(),
   OBSERVE_APP_SECRET: Joi.string().optional(),

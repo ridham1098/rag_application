@@ -159,26 +159,32 @@ export class DocumentsService {
   /**
    * Returns only the authenticated user's documents.
    */
-  async findAll(userId: string): Promise<Document[]> {
-    this.validateUserId(userId);
+  async findAll(userId?: string): Promise<Array<Document & { chunkCount: number }>> {
+    if (userId !== undefined) {
+      this.validateUserId(userId);
+    }
 
-    return this.documentRepository.find({
-      where: { userId },
+    const documents = await this.documentRepository.find({
+      where: userId !== undefined ? { userId } : {},
       order: { createdAt: 'DESC' },
     });
+
+    return this.attachChunkCounts(documents);
   }
 
   /**
-   * Finds a document only if it belongs to the authenticated user.
+   * Finds a document by id (optionally scoped to userId).
    */
   async findOne(
     id: string,
-    userId: string,
-  ): Promise<Document> {
-    this.validateUserId(userId);
+    userId?: string,
+  ): Promise<Document & { chunkCount: number }> {
+    if (userId !== undefined) {
+      this.validateUserId(userId);
+    }
 
     const document = await this.documentRepository.findOne({
-      where: { id, userId },
+      where: userId !== undefined ? { id, userId } : { id },
     });
 
     if (!document) {
@@ -187,7 +193,37 @@ export class DocumentsService {
       );
     }
 
-    return document;
+    const [withCount] = await this.attachChunkCounts([document]);
+    return withCount;
+  }
+
+  private async attachChunkCounts(
+    documents: Document[],
+  ): Promise<Array<Document & { chunkCount: number }>> {
+    if (documents.length === 0) {
+      return [];
+    }
+
+    const ids = documents.map((doc) => doc.id);
+    const countMap = new Map<string, number>();
+
+    if (typeof this.chunkRepository.createQueryBuilder === 'function') {
+      const rows = (await this.chunkRepository
+        .createQueryBuilder('chunk')
+        .select('chunk.documentId', 'documentId')
+        .addSelect('COUNT(chunk.id)', 'count')
+        .where('chunk.documentId IN (:...ids)', { ids })
+        .groupBy('chunk.documentId')
+        .getRawMany()) as Array<{ documentId: string; count: string }>;
+
+      for (const row of rows) {
+        countMap.set(row.documentId, Number(row.count));
+      }
+    }
+
+    return documents.map((doc) =>
+      Object.assign(doc, { chunkCount: countMap.get(doc.id) ?? 0 }),
+    );
   }
 
   /**
@@ -195,7 +231,7 @@ export class DocumentsService {
    */
   async findChunks(
     documentId: string,
-    userId: string,
+    userId?: string,
   ): Promise<Chunk[]> {
     await this.findOne(documentId, userId);
 
@@ -206,14 +242,16 @@ export class DocumentsService {
   }
 
   /**
-   * Updates status only for the authenticated user's document.
+   * Updates status for a document (optionally scoped to userId).
    */
   async updateStatus(
     id: string,
     status: DocumentStatus,
-    userId: string,
+    userId?: string,
   ): Promise<Document> {
-    this.validateUserId(userId);
+    if (userId !== undefined) {
+      this.validateUserId(userId);
+    }
 
     if (!ALLOWED_STATUSES.has(status)) {
       throw new BadRequestException(
@@ -233,7 +271,7 @@ export class DocumentsService {
    */
   async remove(
     id: string,
-    userId: string,
+    userId?: string,
   ): Promise<{ deleted: true; id: string }> {
     const document = await this.findOne(id, userId);
 
@@ -241,10 +279,11 @@ export class DocumentsService {
       documentId: document.id,
     });
 
-    await this.documentRepository.delete({
-      id: document.id,
-      userId,
-    });
+    await this.documentRepository.delete(
+      userId !== undefined
+        ? { id: document.id, userId }
+        : { id: document.id },
+    );
 
     return {
       deleted: true,

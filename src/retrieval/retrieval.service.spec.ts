@@ -5,8 +5,10 @@ import {
   NotFoundException,
   UnauthorizedException,
 } from '@nestjs/common';
+import { ConfigService } from '@nestjs/config';
 import { Test, TestingModule } from '@nestjs/testing';
 import { getRepositoryToken } from '@nestjs/typeorm';
+import { type Repository } from 'typeorm';
 import {
   EMBEDDING_DIMENSIONS,
   EmbeddingService,
@@ -201,7 +203,7 @@ describe('RetrievalService', () => {
       expect(sql).toContain('c.embedding <=> $1::vector');
       expect(sql).toContain('c.embedding IS NOT NULL');
       expect(sql).toContain('d.user_id = $4');
-      expect(sql).toContain('websearch_to_tsquery');
+      expect(sql).toContain('plainto_tsquery');
       expect(params).toEqual([
         `[${vector.join(',')}]`,
         DocumentStatus.COMPLETED,
@@ -303,6 +305,119 @@ describe('RetrievalService', () => {
       ).rejects.toThrow(InternalServerErrorException);
 
       expect(chunkRepository.query).not.toHaveBeenCalled();
+    });
+
+    it('reranks candidate chunks using Jina Reranker when JINA_API_KEY is configured', async () => {
+      const fetchSpy = jest.spyOn(globalThis, 'fetch').mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({
+            results: [
+              { index: 1, relevance_score: 0.94 },
+              { index: 0, relevance_score: 0.31 },
+            ],
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } },
+        ),
+      );
+
+      try {
+        const moduleWithConfig: TestingModule = await Test.createTestingModule({
+          providers: [
+            RetrievalService,
+            {
+              provide: getRepositoryToken(Chunk),
+              useValue: chunkRepository,
+            },
+            {
+              provide: getRepositoryToken(Document),
+              useValue: documentRepository,
+            },
+            {
+              provide: EmbeddingService,
+              useValue: embeddingService,
+            },
+            {
+              provide: ConfigService,
+              useValue: {
+                get: (key: string) =>
+                  key === 'JINA_API_KEY' ? 'test-jina-key' : undefined,
+              },
+            },
+          ],
+        }).compile();
+
+        const rerankService =
+          moduleWithConfig.get<RetrievalService>(RetrievalService);
+
+        chunkRepository.query.mockResolvedValueOnce([
+          {
+            chunkId: CHUNK_ID_1,
+            documentId: DOC_ID,
+            chunkIndex: 0,
+            pageNumber: 1,
+            content: 'Serial Number: 058 Confidence 5',
+            embeddingModel: 'jina-embeddings-v3',
+            metadata: {},
+            filename: 'serial.pdf',
+            mimeType: 'application/pdf',
+            distance: 0.3,
+            score: 0.7,
+          },
+          {
+            chunkId: CHUNK_ID_2,
+            documentId: DOC_ID,
+            chunkIndex: 1,
+            pageNumber: 2,
+            content: 'Where do you see yourself in five years? Software developer.',
+            embeddingModel: 'jina-embeddings-v3',
+            metadata: {},
+            filename: 'qa.pdf',
+            mimeType: 'application/pdf',
+            distance: 0.35,
+            score: 0.65,
+          },
+        ]);
+
+        const result = await rerankService.retrieve({
+          query: 'where you have seen yourself after 5 years',
+          topK: 2,
+        });
+
+        expect(fetchSpy).toHaveBeenCalledTimes(1);
+        expect(result.chunks[0].chunkId).toBe(CHUNK_ID_2);
+        expect(result.chunks[0].citationNumber).toBe(1);
+        expect(result.chunks[1].chunkId).toBe(CHUNK_ID_1);
+        expect(result.chunks[1].citationNumber).toBe(2);
+      } finally {
+        fetchSpy.mockRestore();
+      }
+    });
+
+    it('applies RETRIEVAL_MIN_SCORE from ConfigService when dto.minScore is omitted', async () => {
+      const configuredService = new RetrievalService(
+        chunkRepository as unknown as Repository<Chunk>,
+        documentRepository as unknown as Repository<Document>,
+        embeddingService as unknown as EmbeddingService,
+        {
+          get: jest.fn((key: string) =>
+            key === 'RETRIEVAL_MIN_SCORE' ? '0.45' : undefined,
+          ),
+        } as unknown as ConfigService,
+      );
+
+
+
+      const vector = makeVector();
+      embeddingService.embedText.mockResolvedValueOnce(vector);
+      chunkRepository.query.mockResolvedValueOnce([]);
+
+      await configuredService.retrieve({ query: 'policy question' });
+
+      const [, params] = chunkRepository.query.mock.calls[0] as [
+        string,
+        unknown[],
+      ];
+      expect(params).toContain(0.45);
     });
   });
 });

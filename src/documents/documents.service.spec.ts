@@ -328,4 +328,33 @@ describe('DocumentsService', () => {
       expect(result).toEqual({ deleted: true, id: 'doc-1' });
     });
   });
+
+  describe('chunkCount attachment', () => {
+    it('attaches chunkCount from chunkRepository query builder on findAll and findOne', async () => {
+      const getRawManyMock = jest
+        .fn()
+        .mockResolvedValue([{ documentId: 'doc-1', count: '12' }]);
+      const groupByMock = jest.fn().mockReturnValue({ getRawMany: getRawManyMock });
+      const whereMock = jest.fn().mockReturnValue({ groupBy: groupByMock });
+      const addSelectMock = jest.fn().mockReturnValue({ where: whereMock });
+      const selectMock = jest.fn().mockReturnValue({ addSelect: addSelectMock });
+
+      (chunkRepository as unknown as { createQueryBuilder: jest.Mock }).createQueryBuilder =
+        jest.fn().mockReturnValue({ select: selectMock });
+
+      const doc1 = { id: 'doc-1', filename: 'a.pdf' } as Document;
+      const doc2 = { id: 'doc-2', filename: 'b.pdf' } as Document;
+      documentRepository.find.mockResolvedValueOnce([doc1, doc2]);
+
+      const allDocs = await service.findAll(USER_ID);
+      expect(allDocs[0].chunkCount).toBe(12);
+      expect(allDocs[1].chunkCount).toBe(0);
+
+      getRawManyMock.mockResolvedValueOnce([{ documentId: 'doc-1', count: '12' }]);
+      documentRepository.findOne.mockResolvedValueOnce({ id: 'doc-1', filename: 'a.pdf' } as Document);
+
+      const singleDoc = await service.findOne('doc-1', USER_ID);
+      expect(singleDoc.chunkCount).toBe(12);
+    });
+  });
 });
