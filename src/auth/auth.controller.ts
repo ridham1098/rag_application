@@ -22,6 +22,8 @@ import { ChangePasswordDto } from './dto/change-password.dto';
 import { CreateUserDto } from './dto/create-user.dto';
 import { LoginDto } from './dto/login.dto';
 import { RegisterDto } from './dto/register.dto';
+import { UpdateProfileNameDto } from './dto/update-profile-name.dto';
+import { UpdateProfilePictureDto } from './dto/update-profile-picture.dto';
 import { JwtAuthGuard } from './guards/jwt-auth.guard';
 import { type AuthenticatedUser } from './strategies/jwt.strategy';
 
@@ -78,9 +80,29 @@ export class AuthController {
         return {
             id: user.userId,
             email: user.email,
+            name: user.name,
             role: user.role,
             mustChangePassword: user.mustChangePassword,
+            profilePicture: user.profilePicture,
         };
+    }
+
+    @Patch('profile-name')
+    @UseGuards(JwtAuthGuard)
+    updateProfileName(
+        @CurrentUser() user: AuthenticatedUser,
+        @Body() dto: UpdateProfileNameDto,
+    ) {
+        return this.authService.updateProfileName(user.userId, dto);
+    }
+
+    @Patch('profile-picture')
+    @UseGuards(JwtAuthGuard)
+    updateProfilePicture(
+        @CurrentUser() user: AuthenticatedUser,
+        @Body() dto: UpdateProfilePictureDto,
+    ) {
+        return this.authService.updateProfilePicture(user.userId, dto);
     }
 
     @Get('users')

@@ -63,8 +63,10 @@ describe('AuthService', () => {
       {
         userId: 'super-1',
         email: 'superadmin@ragapp.com',
+        name: null,
         role: 'super_admin',
         mustChangePassword: false,
+        profilePicture: null,
       },
     );
 
@@ -112,5 +114,48 @@ describe('AuthService', () => {
     expect(updated.user.mustChangePassword).toBe(false);
     expect(storedUser.mustChangePassword).toBe(false);
     expect(await bcrypt.compare('NewStrongPassword123!', storedUser.passwordHash)).toBe(true);
+  });
+
+  it('updateProfilePicture saves and clears profilePicture for the authenticated user', async () => {
+    const storedUser = {
+      id: 'user-1',
+      email: 'harshita@app.com',
+      role: 'employee' as const,
+      mustChangePassword: false,
+      profilePicture: null as string | null,
+    };
+
+    mockRepository.findOne.mockResolvedValue(storedUser);
+    mockRepository.save.mockImplementation(async (u: User) => u);
+
+    const sampleDataUrl = 'data:image/jpeg;base64,/9j/4AAQSkZJRg==';
+    const saved = await service.updateProfilePicture('user-1', {
+      profilePicture: sampleDataUrl,
+    });
+    expect(saved.profilePicture).toBe(sampleDataUrl);
+
+    const cleared = await service.updateProfilePicture('user-1', {
+      profilePicture: null,
+    });
+    expect(cleared.profilePicture).toBeNull();
+  });
+
+  it('updateProfileName trims and saves the user display name', async () => {
+    const storedUser = {
+      id: 'user-1',
+      email: 'sfs.ridham@app.com',
+      name: null as string | null,
+      role: 'employee' as const,
+      mustChangePassword: false,
+      profilePicture: null as string | null,
+    };
+
+    mockRepository.findOne.mockResolvedValue(storedUser);
+    mockRepository.save.mockImplementation(async (u: User) => u);
+
+    const updated = await service.updateProfileName('user-1', {
+      name: '  Ridham Koundal  ',
+    });
+    expect(updated.name).toBe('Ridham Koundal');
   });
 });

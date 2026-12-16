@@ -23,6 +23,13 @@ export class User {
 
     @Column({
         type: 'varchar',
+        length: 120,
+        nullable: true,
+    })
+    name: string | null;
+
+    @Column({
+        type: 'varchar',
         length: 32,
         default: 'employee',
     })
@@ -34,6 +41,13 @@ export class User {
         default: false,
     })
     mustChangePassword: boolean;
+
+    @Column({
+        name: 'profile_picture',
+        type: 'text',
+        nullable: true,
+    })
+    profilePicture: string | null;
 
     @Column({
         name: 'password_hash',

@@ -17,6 +17,8 @@ import { ChangePasswordDto } from './dto/change-password.dto';
 import { CreateUserDto } from './dto/create-user.dto';
 import { RegisterDto } from './dto/register.dto';
 import { LoginDto } from './dto/login.dto';
+import { UpdateProfileNameDto } from './dto/update-profile-name.dto';
+import { UpdateProfilePictureDto } from './dto/update-profile-picture.dto';
 import { type AuthenticatedUser } from './strategies/jwt.strategy';
 
 const VALID_USER_ROLES: readonly UserRole[] = [
@@ -46,9 +48,11 @@ export class AuthService {
 
         const passwordHash = await bcrypt.hash(dto.password, 12);
         const role = this.resolveRoleForNewUser(email);
+        const name = dto.name?.trim() || null;
 
         const user = this.userRepository.create({
             email,
+            name,
             passwordHash,
             role,
             mustChangePassword: false,
@@ -61,8 +65,10 @@ export class AuthService {
             user: {
                 id: savedUser.id,
                 email: savedUser.email,
+                name: savedUser.name ?? null,
                 role: this.resolveEffectiveRole(savedUser),
                 mustChangePassword: Boolean(savedUser.mustChangePassword),
+                profilePicture: savedUser.profilePicture ?? null,
             },
         };
     }
@@ -106,8 +112,10 @@ export class AuthService {
             user: {
                 id: user.id,
                 email: user.email,
+                name: user.name ?? null,
                 role: effectiveRole,
                 mustChangePassword: Boolean(user.mustChangePassword),
+                profilePicture: user.profilePicture ?? null,
             },
         };
     }
@@ -158,9 +166,66 @@ export class AuthService {
             user: {
                 id: saved.id,
                 email: saved.email,
+                name: saved.name ?? null,
                 role: this.resolveEffectiveRole(saved),
                 mustChangePassword: false,
+                profilePicture: saved.profilePicture ?? null,
             },
+        };
+    }
+
+    async updateProfileName(
+        userId: string,
+        dto: UpdateProfileNameDto,
+    ) {
+        const trimmedName = dto.name?.trim();
+        if (!trimmedName) {
+            throw new BadRequestException('Name cannot be empty.');
+        }
+
+        const user = await this.userRepository.findOne({
+            where: { id: userId },
+        });
+
+        if (!user) {
+            throw new NotFoundException('User not found.');
+        }
+
+        user.name = trimmedName;
+        const saved = await this.userRepository.save(user);
+
+        return {
+            id: saved.id,
+            email: saved.email,
+            name: saved.name ?? null,
+            role: this.resolveEffectiveRole(saved),
+            mustChangePassword: Boolean(saved.mustChangePassword),
+            profilePicture: saved.profilePicture ?? null,
+        };
+    }
+
+    async updateProfilePicture(
+        userId: string,
+        dto: UpdateProfilePictureDto,
+    ) {
+        const user = await this.userRepository.findOne({
+            where: { id: userId },
+        });
+
+        if (!user) {
+            throw new NotFoundException('User not found.');
+        }
+
+        user.profilePicture = dto.profilePicture ?? null;
+        const saved = await this.userRepository.save(user);
+
+        return {
+            id: saved.id,
+            email: saved.email,
+            name: saved.name ?? null,
+            role: this.resolveEffectiveRole(saved),
+            mustChangePassword: Boolean(saved.mustChangePassword),
+            profilePicture: saved.profilePicture ?? null,
         };
     }
 
@@ -182,9 +247,11 @@ export class AuthService {
                 : (dto.role ?? 'employee');
 
         const passwordHash = await bcrypt.hash(dto.password, 12);
+        const name = dto.name?.trim() || null;
 
         const user = this.userRepository.create({
             email,
+            name,
             passwordHash,
             role,
             mustChangePassword: true,
@@ -195,8 +262,10 @@ export class AuthService {
         return {
             id: saved.id,
             email: saved.email,
+            name: saved.name ?? null,
             role: this.resolveEffectiveRole(saved),
             mustChangePassword: Boolean(saved.mustChangePassword),
+            profilePicture: saved.profilePicture ?? null,
             createdAt: saved.createdAt,
         };
     }
@@ -236,8 +305,10 @@ export class AuthService {
         return users.map((user) => ({
             id: user.id,
             email: user.email,
+            name: user.name ?? null,
             role: this.resolveEffectiveRole(user),
             mustChangePassword: Boolean(user.mustChangePassword),
+            profilePicture: user.profilePicture ?? null,
             createdAt: user.createdAt,
         }));
     }

@@ -1,6 +1,7 @@
 
 import {
     IsEmail,
+    IsOptional,
     IsString,
     MaxLength,
     MinLength,
@@ -9,6 +10,11 @@ import {
 export class RegisterDto {
     @IsEmail()
     email: string;
+
+    @IsOptional()
+    @IsString()
+    @MaxLength(120)
+    name?: string;
 
     @IsString()
     @MinLength(8)

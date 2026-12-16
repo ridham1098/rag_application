@@ -188,7 +188,13 @@ describe('ConversationsService', () => {
 
       expect(messageRepository.find).toHaveBeenCalledWith({
         where: { conversationId: CONV_ID },
-        relations: { sources: true },
+        relations: {
+          sources: {
+            chunk: {
+              document: true,
+            },
+          },
+        },
         order: { createdAt: 'ASC', id: 'ASC' },
       });
 

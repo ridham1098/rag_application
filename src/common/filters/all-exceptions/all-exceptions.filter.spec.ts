@@ -81,11 +81,7 @@ describe('AllExceptionsFilter (HTTP 500 & 404)', () => {
       statusCode: 404,
       timestamp: expect.any(String),
       path: '/invalid-route-test',
-      message: {
-        message: 'Cannot GET /invalid-route-test',
-        error: 'Not Found',
-        statusCode: 404,
-      },
+      message: 'Cannot GET /invalid-route-test',
     });
   });
 });

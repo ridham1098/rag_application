@@ -15,8 +15,10 @@ export interface JwtPayload {
 export interface AuthenticatedUser {
   userId: string;
   email: string;
+  name: string | null;
   role: UserRole;
   mustChangePassword: boolean;
+  profilePicture: string | null;
 }
 
 @Injectable()
@@ -55,11 +57,13 @@ export class JwtStrategy extends PassportStrategy(Strategy) {
     return {
       userId: user.id,
       email: user.email,
+      name: user.name ?? null,
       role:
         user.email.trim().toLowerCase() === superAdminEmail
           ? 'super_admin'
           : (user.role ?? 'employee'),
       mustChangePassword: Boolean(user.mustChangePassword),
+      profilePicture: user.profilePicture ?? null,
     };
   }
 }
