@@ -1,3 +1,4 @@
+
 import { Logger, ValidationPipe } from '@nestjs/common';
 import { NestFactory } from '@nestjs/core';
 import { type NestExpressApplication } from '@nestjs/platform-express';
@@ -15,6 +16,17 @@ async function bootstrap() {
     });
 
     app.set('trust proxy', 1);
+
+    // Enable CORS for the deployed frontend
+    app.enableCors({
+      origin: [
+        'https://rag-frontend-seven-blush.vercel.app',
+        'http://localhost:5173',
+      ],
+      methods: ['GET', 'HEAD', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
+      allowedHeaders: ['Content-Type', 'Authorization'],
+      credentials: true,
+    });
 
     app.useGlobalInterceptors(new LoggingInterceptor());
     app.useGlobalFilters(new AllExceptionsFilter());
