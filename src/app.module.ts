@@ -62,6 +62,9 @@ const envValidationSchema = Joi.object({
   // Retrieval quality threshold (optional)
   RETRIEVAL_MIN_SCORE: Joi.number().min(-1).max(1).optional(),
 
+  // Comma-separated allowed CORS origins (optional)
+  CORS_ORIGINS: Joi.string().optional(),
+
   // Observe monitoring (optional)
   OBSERVE_APP_KEY: Joi.string().optional(),
   OBSERVE_APP_SECRET: Joi.string().optional(),

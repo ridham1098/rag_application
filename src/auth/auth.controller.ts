@@ -3,6 +3,7 @@ import {
     Body,
     Controller,
     Delete,
+    ForbiddenException,
     Get,
     HttpCode,
     HttpStatus,
@@ -21,7 +22,6 @@ import { CurrentUser } from './decorators/current-user.decorator';
 import { ChangePasswordDto } from './dto/change-password.dto';
 import { CreateUserDto } from './dto/create-user.dto';
 import { LoginDto } from './dto/login.dto';
-import { RegisterDto } from './dto/register.dto';
 import { UpdateProfileNameDto } from './dto/update-profile-name.dto';
 import { UpdateProfilePictureDto } from './dto/update-profile-picture.dto';
 import { JwtAuthGuard } from './guards/jwt-auth.guard';
@@ -32,15 +32,11 @@ export class AuthController {
     constructor(private readonly authService: AuthService) { }
 
     @Post('register')
-    @HttpCode(HttpStatus.CREATED)
-    @Throttle({
-        default: {
-            limit: 10,
-            ttl: 60000,
-        },
-    })
-    register(@Body() dto: RegisterDto) {
-        return this.authService.register(dto);
+    @HttpCode(HttpStatus.FORBIDDEN)
+    register() {
+        throw new ForbiddenException(
+            'Public registration is disabled. Contact your Super Admin.',
+        );
     }
 
     @Post('login')

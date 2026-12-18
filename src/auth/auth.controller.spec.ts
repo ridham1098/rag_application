@@ -1,4 +1,5 @@
 
+import { ForbiddenException } from '@nestjs/common';
 import { Test, TestingModule } from '@nestjs/testing';
 
 import { AuthController } from './auth.controller';
@@ -33,26 +34,8 @@ describe('AuthController', () => {
   });
 
   describe('register', () => {
-    it('should call AuthService register', async () => {
-      const dto = {
-        email: 'test@example.com',
-        password: 'Test@12345',
-      };
-
-      const expectedResult = {
-        message: 'User registered successfully',
-        user: {
-          id: 'user-uuid',
-          email: 'test@example.com',
-        },
-      };
-
-      mockAuthService.register.mockResolvedValue(expectedResult);
-
-      const result = await controller.register(dto);
-
-      expect(mockAuthService.register).toHaveBeenCalledWith(dto);
-      expect(result).toEqual(expectedResult);
+    it('rejects public registration with ForbiddenException', () => {
+      expect(() => controller.register()).toThrow(ForbiddenException);
     });
   });
 

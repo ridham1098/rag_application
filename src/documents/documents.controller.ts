@@ -16,7 +16,9 @@ import {
 import { FileInterceptor } from '@nestjs/platform-express';
 
 import { CurrentUser } from '../auth/decorators/current-user.decorator';
+import { Roles } from '../auth/decorators/roles.decorator';
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
+import { RolesGuard } from '../auth/guards/roles.guard';
 import { type AuthenticatedUser } from '../auth/strategies/jwt.strategy';
 import { Chunk, Document, DocumentStatus } from '../entities';
 
@@ -37,6 +39,8 @@ export class DocumentsController {
   ) { }
 
   @Post('upload')
+  @UseGuards(RolesGuard)
+  @Roles('super_admin', 'admin')
   @UseInterceptors(
     FileInterceptor('file', {
       limits: {
@@ -96,6 +100,8 @@ export class DocumentsController {
   }
 
   @Patch(':id/status')
+  @UseGuards(RolesGuard)
+  @Roles('super_admin', 'admin')
   updateStatus(
     @Param('id', ParseUUIDPipe) id: string,
     @Body('status') status: DocumentStatus,
@@ -104,6 +110,8 @@ export class DocumentsController {
   }
 
   @Delete(':id')
+  @UseGuards(RolesGuard)
+  @Roles('super_admin', 'admin')
   remove(
     @Param('id', ParseUUIDPipe) id: string,
   ): Promise<{ deleted: true; id: string }> {

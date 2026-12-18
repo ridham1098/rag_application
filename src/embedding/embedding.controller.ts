@@ -11,7 +11,9 @@ import {
   UseGuards,
 } from '@nestjs/common';
 
+import { Roles } from '../auth/decorators/roles.decorator';
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
+import { RolesGuard } from '../auth/guards/roles.guard';
 import { Chunk } from '../entities';
 
 import {
@@ -30,7 +32,8 @@ export interface PendingChunksResponse {
 }
 
 @Controller('embedding')
-@UseGuards(JwtAuthGuard)
+@UseGuards(JwtAuthGuard, RolesGuard)
+@Roles('super_admin', 'admin')
 export class EmbeddingController {
   constructor(
     private readonly embeddingService: EmbeddingService,
