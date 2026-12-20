@@ -1,5 +1,6 @@
 
 import { Module } from '@nestjs/common';
+import { join } from 'node:path';
 import { ConfigModule, ConfigService } from '@nestjs/config';
 import { APP_GUARD } from '@nestjs/core';
 import { TypeOrmModule } from '@nestjs/typeorm';
@@ -106,6 +107,15 @@ const envValidationSchema = Joi.object({
         ],
         autoLoadEntities: true,
         synchronize: false,
+        migrations: [
+          join(
+            __dirname,
+            __filename.endsWith('.ts')
+              ? 'database/migrations/*.ts'
+              : 'database/migrations/*.js',
+          ),
+        ],
+        migrationsRun: configService.get<string>('NODE_ENV') !== 'test',
       }),
     }),
 
