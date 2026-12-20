@@ -9,7 +9,9 @@ import {
 } from '@nestjs/common';
 import { FileInterceptor } from '@nestjs/platform-express';
 import { Throttle } from '@nestjs/throttler';
+import { Roles } from '../auth/decorators/roles.decorator';
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
+import { RolesGuard } from '../auth/guards/roles.guard';
 import {
   DocumentProcessingService,
   isSupportedDocumentFile,
@@ -20,7 +22,8 @@ import {
 const MAX_FILE_SIZE_BYTES = 20 * 1024 * 1024;
 
 @Controller('document-processing')
-@UseGuards(JwtAuthGuard)
+@UseGuards(JwtAuthGuard, RolesGuard)
+@Roles('super_admin', 'admin')
 export class DocumentProcessingController {
   constructor(
     private readonly documentProcessingService: DocumentProcessingService,

@@ -45,7 +45,6 @@
     "helmet": "^9.0.0",
     "joi": "^18.3.2",
     "mammoth": "^1.13.0",
-    "openai": "^7.71.0",
     "passport": "^0.7.0",
     "passport-jwt": "^4.0.1",
     "pdf-parse": "^2.4.5",

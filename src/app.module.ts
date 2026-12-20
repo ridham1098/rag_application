@@ -43,6 +43,8 @@ const envValidationSchema = Joi.object({
   DB_USERNAME: Joi.string().required(),
   DB_PASSWORD: Joi.string().required(),
   DB_NAME: Joi.string().required(),
+  DB_SSL: Joi.boolean().truthy('true').falsy('false').optional(),
+  DB_SSL_CA: Joi.string().optional(),
 
   // Jina AI
   JINA_API_KEY: Joi.string().required(),
@@ -93,33 +95,48 @@ const envValidationSchema = Joi.object({
     // PostgreSQL connection
     TypeOrmModule.forRootAsync({
       inject: [ConfigService],
-      useFactory: (configService: ConfigService) => ({
-        type: 'postgres',
-        host: configService.get<string>('DB_HOST'),
-        port: configService.get<number>('DB_PORT'),
-        username: configService.get<string>('DB_USERNAME'),
-        password: configService.get<string>('DB_PASSWORD'),
-        database: configService.get<string>('DB_NAME'),
-        entities: [
-          Document,
-          Chunk,
-          Conversation,
-          Message,
-          MessageSource,
-          User,
-        ],
-        autoLoadEntities: true,
-        synchronize: false,
-        migrations: [
-          join(
-            __dirname,
-            __filename.endsWith('.ts')
-              ? 'database/migrations/*.ts'
-              : 'database/migrations/*.js',
-          ),
-        ],
-        migrationsRun: configService.get<string>('NODE_ENV') !== 'test',
-      }),
+      useFactory: (configService: ConfigService) => {
+        const useSsl = configService.get<boolean>('DB_SSL') === true;
+        const sslCa = configService.get<string>('DB_SSL_CA');
+
+        return {
+          type: 'postgres',
+          host: configService.get<string>('DB_HOST'),
+          port: configService.get<number>('DB_PORT'),
+          username: configService.get<string>('DB_USERNAME'),
+          password: configService.get<string>('DB_PASSWORD'),
+          database: configService.get<string>('DB_NAME'),
+          ...(useSsl
+            ? {
+                ssl: {
+                  rejectUnauthorized: true,
+                  ...(sslCa
+                    ? { ca: sslCa.replace(/\\n/g, '\n') }
+                    : {}),
+                },
+              }
+            : {}),
+          entities: [
+            Document,
+            Chunk,
+            Conversation,
+            Message,
+            MessageSource,
+            User,
+          ],
+          autoLoadEntities: true,
+          synchronize: false,
+          migrations: [
+            join(
+              __dirname,
+              __filename.endsWith('.ts')
+                ? 'database/migrations/*.ts'
+                : 'database/migrations/*.js',
+            ),
+          ],
+          migrationsRun: configService.get<string>('NODE_ENV') !== 'test',
+        };
+      },
     }),
 
     // Observe monitoring (not connected yet)

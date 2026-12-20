@@ -12,6 +12,9 @@ import {
     User,
 } from '../entities';
 
+const useSsl = process.env.DB_SSL === 'true';
+const sslCa = process.env.DB_SSL_CA;
+
 export default new DataSource({
     type: 'postgres',
     host: process.env.DB_HOST,
@@ -19,6 +22,14 @@ export default new DataSource({
     username: process.env.DB_USERNAME,
     password: process.env.DB_PASSWORD,
     database: process.env.DB_NAME,
+    ...(useSsl
+        ? {
+              ssl: {
+                  rejectUnauthorized: true,
+                  ...(sslCa ? { ca: sslCa.replace(/\\n/g, '\n') } : {}),
+              },
+          }
+        : {}),
 
     entities: [
         User,

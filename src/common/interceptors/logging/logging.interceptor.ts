@@ -17,7 +17,7 @@ export class LoggingInterceptor implements NestInterceptor {
 
   private sanitizeUrl(url: string): string {
     return url.replace(
-      /([?&](?:token|access_token|refresh_token|password|api_key|secret)=)[^&]*/gi,
+      /([?&](?:token|access_token|refresh_token|password|api_key|secret|authorization)=)[^&]*/gi,
       '$1[REDACTED]',
     );
   }

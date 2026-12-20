@@ -166,14 +166,24 @@ export class AuthService {
         user.mustChangePassword = false;
         user.tokenVersion = (user.tokenVersion ?? 0) + 1;
         const saved = await this.userRepository.save(user);
+        const effectiveRole = this.resolveEffectiveRole(saved);
+
+        const accessToken = await this.jwtService.signAsync({
+            sub: saved.id,
+            email: saved.email,
+            role: effectiveRole,
+            tokenVersion: saved.tokenVersion,
+        });
 
         return {
             message: 'Password updated successfully',
+            accessToken,
+            tokenType: 'Bearer',
             user: {
                 id: saved.id,
                 email: saved.email,
                 name: saved.name ?? null,
-                role: this.resolveEffectiveRole(saved),
+                role: effectiveRole,
                 mustChangePassword: false,
                 profilePicture: saved.profilePicture ?? null,
             },
