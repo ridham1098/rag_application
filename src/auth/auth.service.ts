@@ -27,6 +27,9 @@ const VALID_USER_ROLES: readonly UserRole[] = [
     'employee',
 ];
 
+const DUMMY_PASSWORD_HASH =
+    '$2b$12$C6UzMDM.H6dfI/f/IKxGhu6c2aT1nV2z5G8L0j3N4R7s9X1w2Y3Z4';
+
 @Injectable()
 export class AuthService {
     constructor(
@@ -83,6 +86,7 @@ export class AuthService {
             .getOne();
 
         if (!user) {
+            await bcrypt.compare(dto.password, DUMMY_PASSWORD_HASH);
             throw new UnauthorizedException('Invalid email or password');
         }
 
@@ -101,6 +105,7 @@ export class AuthService {
             sub: user.id,
             email: user.email,
             role: effectiveRole,
+            tokenVersion: user.tokenVersion ?? 0,
         };
 
         const accessToken = await this.jwtService.signAsync(payload);
@@ -159,6 +164,7 @@ export class AuthService {
 
         user.passwordHash = await bcrypt.hash(dto.newPassword, 12);
         user.mustChangePassword = false;
+        user.tokenVersion = (user.tokenVersion ?? 0) + 1;
         const saved = await this.userRepository.save(user);
 
         return {
@@ -172,6 +178,21 @@ export class AuthService {
                 profilePicture: saved.profilePicture ?? null,
             },
         };
+    }
+
+    async logout(userId: string) {
+        const user = await this.userRepository.findOne({
+            where: { id: userId },
+        });
+
+        if (!user) {
+            throw new UnauthorizedException('User not found.');
+        }
+
+        user.tokenVersion = (user.tokenVersion ?? 0) + 1;
+        await this.userRepository.save(user);
+
+        return { message: 'Logged out successfully' };
     }
 
     async updateProfileName(

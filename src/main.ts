@@ -17,18 +17,29 @@ async function bootstrap() {
 
     app.set('trust proxy', 1);
 
-    // Enable CORS for the deployed frontend (+ optional CORS_ORIGINS env var)
-    const extraOrigins = (process.env.CORS_ORIGINS ?? '')
+    // Enable CORS for configured origins (localhost only outside production)
+    const isProduction = process.env.NODE_ENV === 'production';
+    const configuredOrigins = (process.env.CORS_ORIGINS ?? '')
       .split(',')
       .map((origin) => origin.trim())
       .filter(Boolean);
 
+    const allowedOrigins =
+      configuredOrigins.length > 0
+        ? isProduction
+          ? configuredOrigins
+          : Array.from(
+              new Set([...configuredOrigins, 'http://localhost:5173']),
+            )
+        : isProduction
+          ? ['https://rag-frontend-seven-blush.vercel.app']
+          : [
+              'https://rag-frontend-seven-blush.vercel.app',
+              'http://localhost:5173',
+            ];
+
     app.enableCors({
-      origin: [
-        'https://rag-frontend-seven-blush.vercel.app',
-        'http://localhost:5173',
-        ...extraOrigins,
-      ],
+      origin: allowedOrigins,
       methods: ['GET', 'HEAD', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
       allowedHeaders: ['Content-Type', 'Authorization'],
       credentials: true,

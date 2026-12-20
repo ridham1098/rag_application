@@ -13,6 +13,13 @@ import { Request, Response } from 'express';
 export class AllExceptionsFilter implements ExceptionFilter {
   private readonly logger = new Logger(AllExceptionsFilter.name);
 
+  private sanitizeUrl(url: string): string {
+    return url.replace(
+      /([?&](?:token|access_token|refresh_token|password|api_key|secret|authorization)=)[^&]*/gi,
+      '$1[REDACTED]',
+    );
+  }
+
   catch(exception: unknown, host: ArgumentsHost): void {
     const ctx = host.switchToHttp();
 
@@ -46,14 +53,16 @@ export class AllExceptionsFilter implements ExceptionFilter {
       }
     }
 
+    const safeUrl = this.sanitizeUrl(request.url);
+
     if (status >= 500) {
       this.logger.error(
-        `${request.method} ${request.url} - ${status}`,
+        `${request.method} ${safeUrl} - ${status}`,
         exception instanceof Error ? exception.stack : String(exception),
       );
     } else {
       this.logger.warn(
-        `${request.method} ${request.url} - ${status}: ${
+        `${request.method} ${safeUrl} - ${status}: ${
           Array.isArray(message) ? message.join('; ') : message
         }`,
       );
@@ -62,7 +71,7 @@ export class AllExceptionsFilter implements ExceptionFilter {
     response.status(status).json({
       statusCode: status,
       timestamp: new Date().toISOString(),
-      path: request.url,
+      path: safeUrl,
       message,
     });
   }

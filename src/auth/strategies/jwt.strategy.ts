@@ -10,6 +10,7 @@ export interface JwtPayload {
   sub: string;
   email: string;
   role?: UserRole;
+  tokenVersion?: number;
 }
 
 export interface AuthenticatedUser {
@@ -46,6 +47,12 @@ export class JwtStrategy extends PassportStrategy(Strategy) {
 
     if (!user) {
       throw new UnauthorizedException('User no longer exists.');
+    }
+
+    if ((payload.tokenVersion ?? 0) !== (user.tokenVersion ?? 0)) {
+      throw new UnauthorizedException(
+        'Session has been invalidated. Please log in again.',
+      );
     }
 
     const superAdminEmail = (

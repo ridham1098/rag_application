@@ -1,7 +1,10 @@
 node_modules
-dkst
+dist
 .git
 .env
 .env.*
 coverage
 *.log
+backups/
+*.dump
+scripts/

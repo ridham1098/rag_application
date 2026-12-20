@@ -43,6 +43,13 @@ export class User {
     mustChangePassword: boolean;
 
     @Column({
+        name: 'token_version',
+        type: 'int',
+        default: 0,
+    })
+    tokenVersion: number;
+
+    @Column({
         name: 'profile_picture',
         type: 'text',
         nullable: true,

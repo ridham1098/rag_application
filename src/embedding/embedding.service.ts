@@ -435,7 +435,7 @@ export class EmbeddingService {
       );
 
       throw new BadGatewayException(
-        `Failed to reach Jina AI Embeddings API: ${message}`,
+        'Failed to reach embedding service.',
       );
     }
 
@@ -445,7 +445,7 @@ export class EmbeddingService {
       payload = (await response.json()) as JinaEmbeddingResponse;
     } catch {
       throw new BadGatewayException(
-        `Jina AI Embeddings API returned invalid JSON (HTTP ${response.status}).`,
+        'Embedding service returned an invalid response.',
       );
     }
 
@@ -460,7 +460,7 @@ export class EmbeddingService {
       );
 
       throw new BadGatewayException(
-        `Jina AI Embeddings API error: ${upstreamMessage}`,
+        'Embedding service returned an error.',
       );
     }
 

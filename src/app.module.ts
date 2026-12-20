@@ -60,6 +60,9 @@ const envValidationSchema = Joi.object({
   JWT_SECRET: Joi.string().min(32).required(),
   JWT_EXPIRES_IN: Joi.string().required(),
 
+  // Primary Super Admin email (optional; validated when provided)
+  SUPER_ADMIN_EMAIL: Joi.string().email().optional(),
+
   // Retrieval quality threshold (optional)
   RETRIEVAL_MIN_SCORE: Joi.number().min(-1).max(1).optional(),
 

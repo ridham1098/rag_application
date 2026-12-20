@@ -1,4 +1,5 @@
 
+import { Type } from 'class-transformer';
 import {
   IsInt,
   IsNotEmpty,
@@ -18,6 +19,7 @@ export class RetrievDto {
   query: string;
 
   @IsOptional()
+  @Type(() => Number)
   @IsInt()
   @Min(1)
   @Max(50)
@@ -28,6 +30,7 @@ export class RetrievDto {
   documentId?: string;
 
   @IsOptional()
+  @Type(() => Number)
   @IsNumber()
   @Min(-1)
   @Max(1)

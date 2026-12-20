@@ -334,7 +334,7 @@ export class RetrievalService {
             .join(' | ');
 
     this.logger.log(
-      `Retrieval query="${query}" minScore=${minScore ?? 'none'} totalFound=${chunks.length} scores=[${scoreSummary}]`,
+      `Retrieval queryLength=${query.length} minScore=${minScore ?? 'none'} totalFound=${chunks.length} scores=[${scoreSummary}]`,
     );
 
     return {

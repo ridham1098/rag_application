@@ -46,19 +46,16 @@ describe('RetrievalController', () => {
     expect(retrievalService.retrieve).toHaveBeenCalledWith(dto);
   });
 
-  it('parses query params on GET /retrieval/search and forwards to RetrievalService', async () => {
-    await controller.searchByQueryGet(
-      'what is rag?',
-      4,
-      DOC_ID,
-      '0.6',
-    );
-
-    expect(retrievalService.retrieve).toHaveBeenCalledWith({
+  it('forwards validated RetrievDto from GET /retrieval/search to RetrievalService', async () => {
+    const dto = {
       query: 'what is rag?',
       topK: 4,
       documentId: DOC_ID,
       minScore: 0.6,
-    });
+    };
+
+    await controller.searchByQueryGet(dto);
+
+    expect(retrievalService.retrieve).toHaveBeenCalledWith(dto);
   });
 });

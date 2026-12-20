@@ -20,7 +20,8 @@ import { Roles } from '../auth/decorators/roles.decorator';
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
 import { RolesGuard } from '../auth/guards/roles.guard';
 import { type AuthenticatedUser } from '../auth/strategies/jwt.strategy';
-import { Chunk, Document, DocumentStatus } from '../entities';
+import { Chunk, Document } from '../entities';
+import { UpdateDocumentStatusDto } from './dto/update-document-status.dto';
 
 import {
   DocumentsService,
@@ -104,9 +105,9 @@ export class DocumentsController {
   @Roles('super_admin', 'admin')
   updateStatus(
     @Param('id', ParseUUIDPipe) id: string,
-    @Body('status') status: DocumentStatus,
+    @Body() dto: UpdateDocumentStatusDto,
   ): Promise<Document> {
-    return this.documentsService.updateStatus(id, status);
+    return this.documentsService.updateStatus(id, dto.status);
   }
 
   @Delete(':id')

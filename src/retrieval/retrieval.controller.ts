@@ -5,9 +5,8 @@ import {
   Body,
   Query,
   UseGuards,
-  ParseIntPipe,
-  DefaultValuePipe,
 } from '@nestjs/common';
+import { Throttle } from '@nestjs/throttler';
 
 import { RetrievalService } from './retrieval.service';
 import { RetrievDto } from './dto/retriev.dto';
@@ -21,6 +20,7 @@ export class RetrievalController {
   ) { }
 
   @Post('search')
+  @Throttle({ default: { limit: 30, ttl: 60000 } })
   async searchByQuery(
     @Body() dto: RetrievDto,
   ) {
@@ -28,20 +28,10 @@ export class RetrievalController {
   }
 
   @Get('search')
+  @Throttle({ default: { limit: 30, ttl: 60000 } })
   async searchByQueryGet(
-    @Query('query') query: string,
-    @Query('topK', new DefaultValuePipe(5), ParseIntPipe)
-    topK: number,
-    @Query('documentId') documentId: string | undefined,
-    @Query('minScore') minScore: string | undefined,
+    @Query() dto: RetrievDto,
   ) {
-    return this.retrievalService.retrieve({
-      query,
-      topK,
-      documentId,
-      minScore: minScore !== undefined
-        ? Number(minScore)
-        : undefined,
-    });
+    return this.retrievalService.retrieve(dto);
   }
 }

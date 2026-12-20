@@ -11,6 +11,7 @@ import {
   UsePipes,
   ValidationPipe,
 } from '@nestjs/common';
+import { Throttle } from '@nestjs/throttler';
 
 import { CurrentUser } from '../auth/decorators/current-user.decorator';
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
@@ -72,6 +73,7 @@ export class ConversationsController {
   }
 
   @Post(':id/messages')
+  @Throttle({ default: { limit: 20, ttl: 60000 } })
   @UsePipes(
     new ValidationPipe({
       whitelist: true,

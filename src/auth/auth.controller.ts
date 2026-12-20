@@ -15,16 +15,18 @@ import {
 } from '@nestjs/common';
 import { Throttle } from '@nestjs/throttler';
 
-import { type UserRole } from '../entities';
 import { AuthService } from './auth.service';
 import { AllowWithPendingPasswordChange } from './decorators/allow-pending-password-change.decorator';
 import { CurrentUser } from './decorators/current-user.decorator';
+import { Roles } from './decorators/roles.decorator';
 import { ChangePasswordDto } from './dto/change-password.dto';
 import { CreateUserDto } from './dto/create-user.dto';
 import { LoginDto } from './dto/login.dto';
 import { UpdateProfileNameDto } from './dto/update-profile-name.dto';
 import { UpdateProfilePictureDto } from './dto/update-profile-picture.dto';
+import { UpdateUserRoleDto } from './dto/update-user-role.dto';
 import { JwtAuthGuard } from './guards/jwt-auth.guard';
+import { RolesGuard } from './guards/roles.guard';
 import { type AuthenticatedUser } from './strategies/jwt.strategy';
 
 @Controller('auth')
@@ -66,8 +68,8 @@ export class AuthController {
     @UseGuards(JwtAuthGuard)
     @AllowWithPendingPasswordChange()
     @HttpCode(HttpStatus.OK)
-    logout() {
-        return { message: 'Logged out successfully' };
+    logout(@CurrentUser() user: AuthenticatedUser) {
+        return this.authService.logout(user.userId);
     }
 
     @Get('me')
@@ -102,13 +104,15 @@ export class AuthController {
     }
 
     @Get('users')
-    @UseGuards(JwtAuthGuard)
+    @UseGuards(JwtAuthGuard, RolesGuard)
+    @Roles('super_admin')
     listUsers(@CurrentUser() user: AuthenticatedUser) {
         return this.authService.listUsers(user);
     }
 
     @Post('users')
-    @UseGuards(JwtAuthGuard)
+    @UseGuards(JwtAuthGuard, RolesGuard)
+    @Roles('super_admin')
     @HttpCode(HttpStatus.CREATED)
     createUser(
         @Body() dto: CreateUserDto,
@@ -118,17 +122,19 @@ export class AuthController {
     }
 
     @Patch('users/:id/role')
-    @UseGuards(JwtAuthGuard)
+    @UseGuards(JwtAuthGuard, RolesGuard)
+    @Roles('super_admin')
     updateUserRole(
         @Param('id', ParseUUIDPipe) id: string,
-        @Body('role') role: UserRole,
+        @Body() dto: UpdateUserRoleDto,
         @CurrentUser() user: AuthenticatedUser,
     ) {
-        return this.authService.updateUserRole(id, role, user);
+        return this.authService.updateUserRole(id, dto.role, user);
     }
 
     @Delete('users/:id')
-    @UseGuards(JwtAuthGuard)
+    @UseGuards(JwtAuthGuard, RolesGuard)
+    @Roles('super_admin')
     removeUser(
         @Param('id', ParseUUIDPipe) id: string,
         @CurrentUser() user: AuthenticatedUser,
