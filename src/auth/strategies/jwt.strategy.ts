@@ -44,6 +44,14 @@ export class JwtStrategy extends PassportStrategy(Strategy) {
 
     const user = await this.userRepository.findOne({
       where: { id: payload.sub },
+      select: {
+        id: true,
+        email: true,
+        name: true,
+        role: true,
+        mustChangePassword: true,
+        tokenVersion: true,
+      },
     });
 
     if (!user) {
@@ -71,7 +79,7 @@ export class JwtStrategy extends PassportStrategy(Strategy) {
           ? 'super_admin'
           : (user.role ?? 'employee'),
       mustChangePassword: Boolean(user.mustChangePassword),
-      profilePicture: user.profilePicture ?? null,
+      profilePicture: null,
     };
   }
 }

@@ -75,14 +75,7 @@ export class AuthController {
     @Get('me')
     @UseGuards(JwtAuthGuard)
     getProfile(@CurrentUser() user: AuthenticatedUser) {
-        return {
-            id: user.userId,
-            email: user.email,
-            name: user.name,
-            role: user.role,
-            mustChangePassword: user.mustChangePassword,
-            profilePicture: user.profilePicture,
-        };
+        return this.authService.getProfile(user.userId);
     }
 
     @Patch('profile-name')

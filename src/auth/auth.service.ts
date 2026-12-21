@@ -190,6 +190,25 @@ export class AuthService {
         };
     }
 
+    async getProfile(userId: string) {
+        const user = await this.userRepository.findOne({
+            where: { id: userId },
+        });
+
+        if (!user) {
+            throw new UnauthorizedException('User not found.');
+        }
+
+        return {
+            id: user.id,
+            email: user.email,
+            name: user.name ?? null,
+            role: this.resolveEffectiveRole(user),
+            mustChangePassword: Boolean(user.mustChangePassword),
+            profilePicture: user.profilePicture ?? null,
+        };
+    }
+
     async logout(userId: string) {
         const user = await this.userRepository.findOne({
             where: { id: userId },

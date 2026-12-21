@@ -54,6 +54,14 @@ describe('JwtStrategy', () => {
 
     expect(userRepository.findOne).toHaveBeenCalledWith({
       where: { id: USER_ID },
+      select: {
+        id: true,
+        email: true,
+        name: true,
+        role: true,
+        mustChangePassword: true,
+        tokenVersion: true,
+      },
     });
     expect(result).toEqual({
       userId: USER_ID,
